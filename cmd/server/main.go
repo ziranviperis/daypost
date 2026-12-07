@@ -1,0 +1,280 @@
+// Command server 启动 Daypost 服务。
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"daypost/internal/auth"
+	"daypost/internal/clock"
+	"daypost/internal/config"
+	"daypost/internal/domain"
+	"daypost/internal/httpapi"
+	"daypost/internal/report"
+	"daypost/internal/storage"
+	"daypost/internal/store"
+	"daypost/internal/webui"
+)
+
+// version 可在构建时通过 -ldflags "-X main.version=..." 注入。
+var version = "dev"
+
+func main() {
+	// 容器健康检查子命令：distroless 镜像里没有 curl，靠自身二进制探活。
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := healthcheck(); err != nil {
+			fmt.Fprintf(os.Stderr, "healthcheck: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// 账号管理子命令（v0.1 尚无管理后台）
+	if len(os.Args) > 1 && os.Args[1] == "user" {
+		if err := runUserCommand(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "daypost user: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "daypost: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// healthcheck 请求本机健康检查接口。
+func healthcheck() error {
+	listen := os.Getenv("DAYPOST_LISTEN")
+	if listen == "" {
+		listen = ":8080"
+	}
+
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("无法解析监听地址 %q: %w", listen, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	response, err := client.Get("http://" + net.JoinHostPort(host, port) + "/api/v1/healthz")
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("健康检查状态码 %d", response.StatusCode)
+	}
+	return nil
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
+	logger := newLogger(cfg.LogLevel)
+	slog.SetDefault(logger)
+
+	location, err := cfg.Location()
+	if err != nil {
+		return fmt.Errorf("解析业务时区失败: %w", err)
+	}
+
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	defer cancelRun()
+
+	db, err := storage.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	if err := storage.Migrate(runCtx, db); err != nil {
+		return err
+	}
+
+	st := store.New(db)
+	hasher := auth.NewHasher()
+
+	if err := ensureAdmin(runCtx, st, hasher, cfg, logger); err != nil {
+		return err
+	}
+
+	files, err := report.NewFiles(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+
+	reports := &report.Service{
+		Store:        st,
+		Files:        files,
+		Clock:        clock.System{},
+		Location:     location,
+		Deadline:     cfg.SubmitDeadline,
+		BackfillDays: cfg.BackfillDays,
+		Logger:       logger,
+	}
+
+	bundle, err := webui.New()
+	if err != nil {
+		return err
+	}
+
+	sessions := auth.NewManager(st, clock.System{}, cfg.SessionTTL)
+
+	router := httpapi.NewRouter(httpapi.Deps{
+		Store:        st,
+		Sessions:     sessions,
+		Passwords:    hasher,
+		Reports:      reports,
+		Web:          bundle,
+		Clock:        clock.System{},
+		Logger:       logger,
+		Version:      version,
+		SecureCookie: false,
+	})
+
+	server := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go janitor(runCtx, st, logger)
+
+	serverErr := make(chan error, 1)
+	go func() {
+		logger.Info("服务已启动",
+			"addr", cfg.Listen,
+			"version", version,
+			"db", cfg.DBPath,
+			"reports_dir", files.Root(),
+			"timezone", cfg.Timezone,
+			"deadline", cfg.DeadlineSpec,
+			"backfill_days", cfg.BackfillDays)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+
+	select {
+	case err := <-serverErr:
+		return fmt.Errorf("HTTP 服务异常退出: %w", err)
+	case <-stop:
+		logger.Info("收到退出信号，开始优雅关闭")
+	}
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("优雅关闭失败: %w", err)
+	}
+	cancelRun()
+	logger.Info("服务已停止")
+	return nil
+}
+
+// ensureAdmin 在库中没有任何用户时，用配置创建初始管理员。
+func ensureAdmin(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *config.Config, logger *slog.Logger) error {
+	count, err := st.CountUsers(ctx)
+	if err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	if strings.TrimSpace(cfg.AdminPassword) == "" {
+		return fmt.Errorf("首次启动需要设置 DAYPOST_ADMIN_PASSWORD 以创建初始管理员账号")
+	}
+
+	hash, err := hasher.Hash(cfg.AdminPassword)
+	if err != nil {
+		return err
+	}
+
+	orgUnitID, err := st.RootOrgUnitID(ctx)
+	if err != nil {
+		return err
+	}
+	var orgUnit *int64
+	if orgUnitID > 0 {
+		orgUnit = &orgUnitID
+	}
+
+	id, err := st.CreateUser(ctx, store.CreateUserParams{
+		Username:     cfg.AdminUser,
+		DisplayName:  cfg.AdminName,
+		PasswordHash: hash,
+		PasswordAlgo: auth.Algorithm,
+		RoleCode:     domain.RoleAdmin,
+		OrgUnitID:    orgUnit,
+	})
+	if err != nil {
+		return err
+	}
+
+	logger.Info("已创建初始管理员账号", "username", cfg.AdminUser, "id", id)
+	return nil
+}
+
+// janitor 定期清理过期会话。
+func janitor(ctx context.Context, st *store.Store, logger *slog.Logger) {
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			removed, err := st.DeleteExpiredSessions(ctx, time.Now())
+			if err != nil {
+				logger.Warn("清理过期会话失败", "error", err)
+				continue
+			}
+			if removed > 0 {
+				logger.Info("已清理过期会话", "count", removed)
+			}
+		}
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var parsed slog.Level
+	switch level {
+	case "debug":
+		parsed = slog.LevelDebug
+	case "warn":
+		parsed = slog.LevelWarn
+	case "error":
+		parsed = slog.LevelError
+	default:
+		parsed = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: parsed}))
+}

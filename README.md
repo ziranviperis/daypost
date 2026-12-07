@@ -1,19 +1,18 @@
 # Daypost
 
-**一个部署在内网的轻量日报提交与组织化管理平台。**
+**一个部署在内网的轻量日报提交系统。**
 
-工作日写日报、写周总结，是团队里最容易变形、也最容易漏掉的环节：有人忘了交，有人补交到聊天记录里，有人把上周的总结翻半天才拼出来，管理者想知道"今天谁还没交"只能挨个问。
-Daypost 把这些动作收敛到一个内网 Web 服务里——**身份和组织关系是明确的，提交和补交是有状态的，数据是可以被汇总和追溯的。**
+写日报是团队里最容易变形、也最容易漏掉的环节：有人忘了交，有人补交到聊天记录里，管理者想知道「今天谁还没交」只能挨个问。Daypost 把这些动作收进一个内网 Web 服务里——**身份是明确的，提交是有状态的，正文是可读可归档的，界面文案是可以改的。**
 
 <p>
-  <img alt="Go" src="https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white">
+  <img alt="Go" src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/License-MIT-green">
   <img alt="Deploy" src="https://img.shields.io/badge/Deploy-Docker-2496ED?logo=docker&logoColor=white">
   <img alt="Network" src="https://img.shields.io/badge/Runtime-Intranet%20Only-lightgrey">
-  <img alt="Status" src="https://img.shields.io/badge/Status-Early%20Development-orange">
+  <img alt="Status" src="https://img.shields.io/badge/v0.1-available-brightgreen">
 </p>
 
-> **项目状态**：早期开发阶段。本文档描述的是 `v0.1` 的目标形态与规范，接口与目录结构在 `v1.0` 之前可能发生调整。
+![登录页](docs/screenshots/login.png)
 
 ---
 
@@ -21,147 +20,104 @@ Daypost 把这些动作收敛到一个内网 Web 服务里——**身份和组�
 
 - [项目概述](#项目概述)
 - [功能特性](#功能特性)
+- [界面](#界面)
 - [角色与权限](#角色与权限)
-- [业务流程](#业务流程)
 - [技术栈](#技术栈)
 - [系统架构](#系统架构)
 - [快速开始](#快速开始)
 - [配置说明](#配置说明)
 - [数据模型](#数据模型)
-- [API 概览](#api-概览)
+- [API](#api)
+- [自定义文案与字段](#自定义文案与字段)
+- [账号与成员管理](#账号与成员管理)
 - [部署](#部署)
 - [项目结构](#项目结构)
+- [测试](#测试)
 - [路线图](#路线图)
 - [常见问题](#常见问题)
 - [贡献指南](#贡献指南)
 - [安全策略](#安全策略)
-- [变更日志](#变更日志)
 - [许可证](#许可证)
 
 ---
 
 ## 项目概述
 
-Daypost 是一个面向**小中型团队**的日报提交系统，以**单机、内网、无外部依赖**为设计前提。它不追求成为项目管理平台，只解决一条固定的日常闭环：
+Daypost 面向 **小中型团队**，以 **单机、内网、无外部依赖** 为设计前提。它不试图成为项目管理平台，只把一条固定的日常闭环做扎实：
 
 ```
-组织与人员关系固定  →  每人每天提交一份日报  →  缺失的可以补交且被记录
-      ↓                                              ↓
-  按部门、按人统计                             周期末汇总为周总结
+登录（身份 + 组织） → 填写当天报告 → 提交 → 正文落成 Markdown 文件
+                                    ↘ 漏交可在窗口期内补交，且留痕
 ```
 
-核心设计取向：
+三条设计取向贯穿全部代码：
 
 | 取向 | 说明 |
 | --- | --- |
-| **唯一的真相来源** | 日报按「用户 × 日期」唯一，同一人同一天只会有一条记录，重复提交是覆盖而非新增。 |
-| **提交状态可区分** | 「当天按时提交」「事后退补交」「缺交」是三种不同状态，不会被编辑历史抹平。 |
-| **组织维度优先** | 所有查询、统计、看板都以组织（部门/小组）为一等公民，而不是仅以人为主键的历史列表。 |
-| **内网自持** | 不依赖云服务、不发送任何外网请求、不采集额外个人信息；数据落在自有 NAS 上。 |
-| **可平滑演进** | 推送、通知等外部集成以出站队列（outbox）方式预留，主业务不感知外部系统是否存在。 |
+| **文字即数据** | 页面上的每一句话——字段标签、占位提示、按钮文字、错误提示、角色名——都来自数据库，代码里没有面向用户的硬编码文案。改文案不需要重新编译。 |
+| **一份正文只存一处** | 报告的正文以 Markdown 文件落盘，数据库只保存元数据与内容摘要，避免同一份内容两处存储、各说各话。 |
+| **结构预留优于过度实现** | 组织层级为将来的「组」预留了字段与约束，但当前版本不含任何 group 逻辑——预留的是结构，不是半成品代码。 |
 
-### 它不是什么
-
-- 不是 IM 或聊天工具，不做即时通讯。
-- 不是 OKR / KPI 考核系统，不对日报内容做评分或排名。
-- 不是公开博客，所有内容仅在授权范围内可见。
+默认预置的四个字段是「训练计划 / 训练内容 / 训练问题 / 训练总结」，适合训练、教学、值班一类的日常记录；字段本身可在数据库里增删改，因此也适用于普通工作日报。
 
 ---
 
 ## 功能特性
 
-### v0.1 · 核心能力
+### v0.1 已实现
 
-#### 1. 用户身份与组织身份识别
+**身份识别**
 
-- **账号登录**：基于账号密码的本地身份体系，密码以强哈希存储，登录态使用服务端会话或签名令牌。
-- **组织建模**：支持「单位 → 部门 → 小组」多层组织结构，成员归属于组织节点，支持一人多归属（主职/兼任）。
-- **可见范围**：日报的可见性由其组织归属推导——本人可见自己的全部日报；组织负责人可见本组织（含下级）成员的日报；管理员可见全部。
-- **身份即上下文**：登录后自动获得「我是谁、我在哪个组织、我能看什么」的完整上下文，前端无需自行拼接权限。
+- 账号密码登录，口令以 `argon2id` 哈希存储，登录态使用 HttpOnly Cookie + 服务端会话表（令牌只存 SHA-256 摘要，可即时吊销）。
+- 角色与权限点落在数据库：`roles` / `permissions` / `role_permissions` 三张表，接口按权限码判定。
+- 账号不存在时同样执行一次等价耗时的哈希校验，避免通过响应时间探测账号是否存在。
 
-#### 2. 当天日报提交
+**报告提交**
 
-- 日报结构固定、可配置：**今日完成事项 / 明日计划 / 阻塞与风险 / 备注**，其中前两项为必填。
-- 支持富文本以外的轻量 Markdown 与附件上传（用于截图、文档）。
-- **存档与提交分离**：可以先「存草稿」，再「提交」；草稿不计入完成率。
-- 提交窗口按服务端时间（`Asia/Shanghai`）判定：当天 00:00–24:00 内提交记为**按时提交**。
-- 提交后当天内可修改，修改保留版本记录（改动时间、改动人），对外展示以最新版本为准。
+- 首页即表单：字段数量、顺序、标签、占位提示、是否必填、长度上限全部由 `report_fields` 表驱动。
+- 支持按任意历史日期提交：今天是「按时提交」，往期是「补交」，二者在数据库里是不同的 `fill_type`。
+- 同一人同一天只有一条报告（数据库唯一约束保证），重复提交使版本号自增，旧版本归档为独立 Markdown 文件。
+- 提交后可随时回看，页面会自动回填已提交内容。
 
-#### 3. 往期日报补交
+**数据与运维**
 
-- 可选择任意一个历史日期（可选范围为入职日起，受管理员配置的补交期限约束，例如 30 天）进行补交。
-- 补交通道受控且**留痕**：记录补交行为的时间戳，日报上标记为「补交」，与按时提交在统计中分开呈现。
-- 超出补交期限的日期不可再补交，需管理员在后台开通或代为录入。
-- 同一日期已提交时，补交自动转为修改语义，不会产生重复记录。
+- 正文以 Markdown 存储，路径形如 `data/reports/2026/12/1-2026-12-07.md`，历史版本在 `history/` 子目录。
+- 审计日志记录登录、退出、提交等动作（含 IP）。
+- 健康检查接口与容器内自检子命令（`daypost healthcheck`）。
+- 内置迁移：启动时按文件名顺序执行未应用的 SQL，已应用记录在 `schema_migrations`。
 
-#### 4. 查询、统计与看板
-
-- 个人视图：我的日报列表、提交日历（热力格子，按时/补交/缺交一眼可辨）、连续提交天数。
-- 组织视图：按日、按周、按人查看提交情况，缺交名单一目了然。
-- 导出：按时间段导出 CSV，供线下归档或二次处理。
-
-#### 5. 管理后台
-
-- 组织与成员管理：创建组织节点、调整成员归属、启停账号、重置密码。
-- 规则配置：补交期限、日报字段是否必填、提交截止时间。
-- 审计日志：登录、补交、代录、组织变更等敏感操作全量留痕。
-
-### 版本演进
+### 后续版本
 
 | 版本 | 内容 |
 | --- | --- |
-| `v0.2` | 周报视图：按自然周自动聚合本人日报，成稿后可修改导出；周提交率看板。 |
-| `v0.3` | **周总结自动推送至 QQ 群**：定时生成组织维度的周总结，经群机器人推送至绑定群。 |
-| `v0.4` | 提醒与催报：未提交提醒（站内 / 邮件 / 群内 @）。 |
-| `v1.0` | 稳定性与运维收口：备份、健康检查、指标暴露、单点恢复演练。 |
+| `v0.2` | 组织看板：按人/按日查看提交情况、缺交名单、CSV 导出 |
+| `v0.3` | 周聚合视图与周总结生成，自动推送至绑定的 QQ 群 |
+| `v0.4` | 提醒与催报（站内 / 邮件 / 群内提醒） |
+| `v1.0` | 备份与恢复、指标暴露、单机恢复演练 |
 
-> 推送能力在 `v0.1` 的数据层即预留出站队列与目标（群）配置结构，保证后续接入不需要改动业务表。
+> 推送能力在数据层以「出站队列」的方式预留，业务表不会因为接入外部系统而变形。
+
+---
+
+## 界面
+
+| 登录 | 每日报告 |
+| --- | --- |
+| ![登录页](docs/screenshots/login.png) | ![报告页](docs/screenshots/report.png) |
+
+移动端同源可用：手机浏览器打开同一个地址即可填写。
 
 ---
 
 ## 角色与权限
 
-系统内置三种角色，权限自下而上叠加：
-
-| 角色 | 获取方式 | 能力 |
+| 角色 | 说明 | 权限点 |
 | --- | --- | --- |
-| `member` 成员 | 默认角色 | 提交/补交/修改本人的日报，查看本人历史，查看本人组织内公开的汇总数据。 |
-| `leader` 组织负责人 | 由管理员按组织节点授予 | 成员全部能力 + 查看本组织（含下级）成员的日报与提交情况 + 组织内周/月统计。 |
-| `admin` 系统管理员 | 初始化创建 | 全部数据访问 + 组织与成员管理 + 规则配置 + 代录/补开提交窗口 + 审计日志。 |
+| `member` 成员 | 默认角色 | 提交报告、查看本人报告 |
+| `leader` 组长 | 预留（v0.2 起生效） | 成员权限 + 查看本组报告 |
+| `admin` 系统管理员 | 初始账号 | 全部权限，含成员、字段与文案管理 |
 
-权限判定统一在服务端完成，遵循「**默认拒绝**」原则：未显式授予的可见性一律不可见。前端隐藏按钮只作为体验优化，不作为安全边界。
-
----
-
-## 业务流程
-
-### 日报状态机
-
-```
-      ┌─────────┐  提交（当天）   ┌──────────────┐
-      │  draft  │ ─────────────▶ │ submitted    │
-      │  草稿   │                │ 按时提交      │
-      └─────────┘                └──────┬───────┘
-           │                            │ 当天内修改
-           │ 补交（历史日期）             ▼
-           │                     ┌──────────────┐
-           └───────────────────▶ │  submitted   │
-                                 │  · 版本 +1   │
-                                 └──────────────┘
-
-  缺交判定：日期已过且该用户该日无 submitted 记录 → missing（由统计侧推导，不落库）
-```
-
-- `draft` / `submitted` 为持久化状态；`missing` 是查询期计算的结果，避免定时任务扫库。
-- 补交不改写 `submitted_at` 的原始语义，而是额外记录 `fill_type = late` 与 `late_at`。
-
-### 日常闭环
-
-1. **上班/下班前**：成员打开首页，当天不是已提交状态时直接给出输入框。
-2. **提交**：保存 → 提交；服务端校验字段与会话，写入唯一记录。
-3. **管理侧**：负责人打开组织看板，看到当天未提交名单，线下或群内提醒。
-4. **补交**：漏交成员在期限内从日历点选日期补交，记录自动标记为补交。
-5. **周期末**：系统按周聚合，形成周视图；`v0.3` 起自动推送至绑定的 QQ 群。
+权限判定全部在服务端完成，遵循「默认拒绝」：未显式授予的能力一律不可用。前端隐藏按钮只是体验优化，不承担安全职责。
 
 ---
 
@@ -169,17 +125,16 @@ Daypost 是一个面向**小中型团队**的日报提交系统，以**单机、
 
 | 层 | 选型 | 说明 |
 | --- | --- | --- |
-| 后端语言 | **Go 1.22+** | 单二进制、低内存占用，适合长期驻留在 NAS 上的小服务。 |
-| HTTP 路由 | `chi` 或 `gin` | 轻量、与 `net/http` 兼容；如无特殊需求以 `net/http` + 中间件为主。 |
-| 数据访问 | `sqlc` 或 `GORM` | 以显式 SQL 为主，生成类型安全代码。 |
-| 数据库 | **SQLite (WAL)**，可选 PostgreSQL | NAS 单机场景 SQLite 足够且免运维；多人高并发场景可切换。 |
-| 鉴权 | 密码哈希 + 会话令牌 | `argon2id`/`bcrypt` + HttpOnly Cookie 或 JWT。 |
-| 前端 | **React + TypeScript + Vite** | 与后端分离构建，产物可嵌入二进制或独立托管。 |
-| 样式 | Tailwind CSS | 保证内网小团队快速迭代的界面一致性。 |
-| 部署 | **Docker / Docker Compose** | 目标运行环境为飞牛 OS（fnOS）上的容器服务。 |
-| 反向代理 | 可选 Nginx / 飞牛自带反代 | 统一端口与访问入口，提供内网 HTTPS。 |
+| 后端 | **Go 1.25+**，标准库 `net/http` 路由 | 无 Web 框架依赖；单二进制、静态编译 |
+| 数据库 | **SQLite（WAL）**，`modernc.org/sqlite` | 纯 Go 驱动，不需要 CGO，交叉编译到 NAS 无痛 |
+| 迁移 | 自研极简迁移器（约 150 行） | 启动即迁移，脚本 `embed` 进二进制 |
+| 口令 | `argon2id`（`golang.org/x/crypto`） | 64 MiB / 3 轮 / 2 路并行 |
+| 前端 | **无构建步骤的 ES Module + 手写 CSS** | 产物即源码，由 Go `embed` 托管；无 Node 依赖，改完即生效 |
+| 部署 | Docker / Docker Compose → distroless 静态镜像 | 无 shell、无包管理器 |
 
-前端与后端通过 **REST + JSON** 通信，跨域策略在开发期放开、生产期收敛到内网单一域名。
+依赖只有两个：`modernc.org/sqlite` 与 `golang.org/x/crypto`。
+
+> 前端刻意不引入 React/Vite：这个规模的界面（两个视图、一个表单）不值得为此背上 node_modules 与构建链。前后端在 HTTP 层严格分离（SPA + REST），需要时替换前端不影响后端。
 
 ---
 
@@ -188,178 +143,226 @@ Daypost 是一个面向**小中型团队**的日报提交系统，以**单机、
 ```
 ┌──────────────────────────── 内网（无外网依赖） ────────────────────────────┐
 │                                                                          │
-│   浏览器 / 手机                                                           │
-│      │  HTTPS / HTTP                                                     │
+│   浏览器（PC / 手机）                                                     │
+│      │ HTTP / HTTPS                                                      │
 │      ▼                                                                   │
 │   ┌──────────────┐      ┌───────────────────────────────────────────┐    │
-│   │ 反向代理(可选) │ ───▶ │  Daypost 服务 (Go, 单二进制/容器)          │    │
-│   └──────────────┘      │                                           │    │
-│                         │  ├─ HTTP API    身份 · 日报 · 组织 · 统计    │    │
-│                         │  ├─ 静态资源     前端构建产物               │    │
-│                         │  ├─ 调度器       周聚合（v0.2+）            │    │
-│                         │  └─ Outbox 工作器 出站推送（v0.3+ 预留）     │    │
+│   │ 反向代理(可选) │ ───▶ │  daypost（单进程 Go）                      │    │
+│   └──────────────┘      │  ├─ httpapi  路由 / 鉴权 / 安全头 / CSRF    │    │
+│                         │  ├─ auth     口令哈希 / 会话                 │    │
+│                         │  ├─ report   提交规则 / Markdown 渲染与解析  │    │
+│                         │  ├─ store    唯一持有 SQL 的一层             │    │
+│                         │  └─ webui    内嵌前端 + 文案注入             │    │
 │                         └───────────────┬───────────────────────────┘    │
 │                                         │                                │
-│                                         ▼                                │
-│                            ┌────────────────────────┐                    │
-│                            │ SQLite (WAL) / PG      │                    │
-│                            │ + 附件目录（NAS 卷）     │                    │
-│                            └────────────────────────┘                    │
+│                    ┌────────────────────┴────────────────────┐          │
+│                    ▼                                         ▼          │
+│        data/daypost.db (WAL)                 data/reports/**.md        │
+│        元数据 / 会话 / 审计 / 文案              报告正文与历史版本         │
 └──────────────────────────────────────────────────────────────────────────┘
-                                            │
-                              （v0.3）出站 → 内网 QQ 机器人网关 → QQ 群
 ```
 
-**为何是单体而非微服务**：用户量级在数十到数百人、峰值 QPS 极低、部署环境是家用 NAS。单体 + 单库 + 单进程可以显著降低运维与故障面，是这一场景下的正确选择，而非妥协。所有能力通过包边界隔离，未来若部署环境变化，调度器与推送工作器可先行拆出。
+分层约定：
+
+- `httpapi` 只做协议转换，业务规则一律不写在这里；
+- 业务规则在 `report` / `domain` 中，**可以脱离 HTTP 单独测试**；
+- SQL 只出现在 `store` 包内，改查询不影响其它层；
+- 界面文字不进代码：接口只返回机器可读的错误码，前端按 `error.<CODE>` 去 `ui_strings` 里查。
 
 ---
 
 ## 快速开始
 
-> 以下命令对应当前主干规划形态。在代码落地前，它们描述的是预期的开发者体验；落地后会以实际脚本为准并同步更新本节。
-
 ### 前置条件
 
-- Go `1.22+`
-- Node.js `20+`（仅前端开发需要）
-- Docker `24+` 与 Docker Compose（容器化运行）
-- 可选：`sqlite3` 命令行，用于直接查看数据
+- Go `1.25+`
+- 可选：`sqlite3` 命令行（用于直接查看数据）
 
-### 本地开发
+### 运行
 
 ```bash
-# 1. 克隆仓库
 git clone <repo-url> daypost && cd daypost
 
-# 2. 准备配置
+# 1. 准备配置（至少改掉 DAYPOST_SECRET 与管理员密码）
 cp .env.example .env
+openssl rand -base64 48     # 把输出填给 DAYPOST_SECRET
 
-# 3. 后端（默认 :8080）
-go run ./cmd/server
+# 2. 启动（首次启动自动建表、写入种子数据、创建管理员）
+make run
 
-# 4. 前端（另开终端，默认 :5173，已配置代理到 8080）
-cd web && npm install && npm run dev
+# 3. 打开 http://127.0.0.1:8080
 ```
 
-首次启动会自动建表并创建初始管理员账号（账号与密码由环境变量指定，首次登录后强制修改）。
+首次启动时若 `DAYPOST_ADMIN_PASSWORD` 为空，服务会直接报错退出——不会用默认口令悄悄放行。
 
-### 容器化运行
+### 查看数据库
 
 ```bash
-cp .env.example .env   # 至少填写 DAYPOST_ADMIN_PASSWORD 与 DAYPOST_SECRET
-docker compose up -d
-# 打开 http://<nas-ip>:8080
+make db-inspect          # 用户、角色、权限、字段、报告、版本历史、group 预留检查
+make db-shell            # 进入 sqlite3 交互终端
 ```
 
 ---
 
 ## 配置说明
 
-所有配置通过环境变量注入，未设置的项使用括号内的默认值。
+全部通过环境变量注入，`KEY=VALUE` 形式的 `.env` 也会被读取。优先级：**环境变量 > `.env` > 默认值**。
 
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `DAYPOST_LISTEN` | 否 | `:8080` | 服务监听地址。 |
-| `DAYPOST_DB_DRIVER` | 否 | `sqlite` | `sqlite` / `postgres`。 |
-| `DAYPOST_DB_DSN` | 否 | `./data/daypost.db` | 数据源。SQLite 建议置于持久卷。 |
-| `DAYPOST_DATA_DIR` | 否 | `./data` | 附件与备份目录。 |
-| `DAYPOST_SECRET` | **是** | — | 会话签名密钥，长度 ≥ 32 字节随机串。 |
-| `DAYPOST_ADMIN_USER` | 否 | `admin` | 初始管理员账号。 |
-| `DAYPOST_ADMIN_PASSWORD` | **是** | — | 初始管理员密码，首次登录强制修改。 |
-| `DAYPOST_TIMEZONE` | 否 | `Asia/Shanghai` | 用于日期归属与时区换算。 |
-| `DAYPOST_BACKFILL_DAYS` | 否 | `30` | 允许补交的最大回溯天数。 |
-| `DAYPOST_SUBMIT_DEADLINE` | 否 | `24:00` | 当日按时提交的截止时刻。 |
-| `DAYPOST_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error`。 |
-
-> 明确的配置加载顺序：环境变量 > `.env` > 内置默认值。敏感项不出现在日志与错误响应中。
+| `DAYPOST_SECRET` | **是** | — | 会话签名密钥，≥ 32 字符 |
+| `DAYPOST_ADMIN_PASSWORD` | 首次启动必填 | — | 初始管理员口令，建好后该变量可移除 |
+| `DAYPOST_LISTEN` | 否 | `:8080` | 监听地址 |
+| `DAYPOST_DATA_DIR` | 否 | `./data` | 数据目录（数据库 + 报告文件） |
+| `DAYPOST_DB_PATH` | 否 | `<数据目录>/daypost.db` | SQLite 路径 |
+| `DAYPOST_ADMIN_USER` | 否 | `admin` | 初始管理员账号 |
+| `DAYPOST_ADMIN_NAME` | 否 | 同账号 | 初始管理员显示名 |
+| `DAYPOST_TIMEZONE` | 否 | `Asia/Shanghai` | 业务时区，决定「今天」是谁 |
+| `DAYPOST_BACKFILL_DAYS` | 否 | `7` | 允许补交的最大回溯天数，`0` 表示不限 |
+| `DAYPOST_SUBMIT_DEADLINE` | 否 | `24:00` | 当日按时提交的截止时刻，如 `22:00`；`24:00` 表示不设截止 |
+| `DAYPOST_SESSION_TTL` | 否 | `168h` | 登录态有效期 |
+| `DAYPOST_LOG_LEVEL` | 否 | `info` | `debug` / `info` / `warn` / `error` |
+| `DAYPOST_ENV_FILE` | 否 | `./.env` | 配置文件路径 |
 
 ---
 
 ## 数据模型
 
-核心表与职责（字段为关键列，非完整定义）：
+完整的表结构、规范化依据与「正文为什么在文件里」的说明见 **[docs/DATA-MODEL.md](docs/DATA-MODEL.md)**。
 
-| 表 | 关键字段 | 职责 |
-| --- | --- | --- |
-| `users` | `id`, `username`, `display_name`, `password_hash`, `status` | 账号与身份。 |
-| `org_units` | `id`, `parent_id`, `name`, `path`, `kind` | 组织树，`path` 物化路径便于子树查询。 |
-| `org_members` | `user_id`, `org_unit_id`, `role`, `is_primary` | 人与组织的多对多归属。 |
-| `reports` | `id`, `user_id`, `report_date`, `status`, `fill_type`, `submitted_at` | 日报主体，`(user_id, report_date)` 唯一。 |
-| `report_revisions` | `report_id`, `version`, `content_snapshot`, `edited_at`, `editor_id` | 修改历史与留痕。 |
-| `report_blocks` | `report_id`, `field_key`, `content` | 日报结构化字段（完成事项/计划/风险）。 |
-| `attachments` | `id`, `report_id`, `filename`, `storage_path`, `size`, `sha256` | 附件元数据，实体落盘。 |
-| `weekly_summaries` | `id`, `org_unit_id`, `iso_week`, `payload`, `generated_at` | 周聚合结果（`v0.2+`）。 |
-| `push_targets` | `id`, `org_unit_id`, `channel`, `config`, `enabled` | 推送目标绑定，如 QQ 群（`v0.3+`）。 |
-| `outbox` | `id`, `topic`, `payload`, `attempts`, `next_run_at`, `status` | 出站队列，保证外部集成可重试。 |
-| `audit_logs` | `id`, `actor_id`, `action`, `target`, `detail`, `created_at` | 敏感操作留痕。 |
+概要：
 
-设计要点：
+| 表 | 职责 |
+| --- | --- |
+| `users` / `roles` / `permissions` / `role_permissions` | 身份与权限 |
+| `org_units` | 组织树（`kind` 预留 `group`） |
+| `sessions` | 登录会话（只存令牌摘要） |
+| `report_fields` | 页面字段定义（标签即数据） |
+| `ui_strings` | 界面文案 |
+| `reports` / `report_revisions` | 报告元数据与版本历史 |
+| `audit_logs` | 审计日志 |
 
-- **唯一约束是业务规则**：`reports(user_id, report_date)` 上的唯一索引，比在应用层"先查再插"更可靠。
-- **组织路径物化**：`org_units.path`（如 `/1/4/9/`）让"本组织及所有下级"的查询退化为前缀匹配，避免递归 CTE 在 SQLite 上的性能不确定性。
-- **周聚合不与日报耦合**：`weekly_summaries` 是派生数据，可随时重建，绝不反向写回日报。
-- **Outbox 保证外部失败不外溢**：报告写入与推送任务入队同事务提交，推送失败只影响出站队列。
+所有表满足 **2NF 以上**（实际达到 3NF）：不存可由其他列推导的冗余列，多值属性一律拆表。唯一有意保留的派生值是 `reports.fill_type`——判定规则可配置，事后改配置不应追溯改写历史归类。
 
 ---
 
-## API 概览
+## API
 
-统一前缀 `/api/v1`，使用 JSON，错误响应遵循 `{"error": {"code": "...", "message": "..."}}`。
+统一前缀 `/api/v1`，JSON 请求与响应。写请求需携带 `X-Requested-With: daypost`（CSRF 防护）。
 
-| 方法 | 路径 | 说明 | 权限 |
+| 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `POST` | `/auth/login` | 登录，返回会话 | 公开 |
-| `POST` | `/auth/logout` | 退出登录 | 已登录 |
-| `GET` | `/auth/me` | 当前用户与所属组织、权限 | 已登录 |
-| `POST` | `/auth/password` | 修改本人密码 | 已登录 |
-| `GET` | `/reports` | 我的日报列表（支持时间范围、状态筛选） | 成员 |
-| `GET` | `/reports/{date}` | 按日期读取日报 | 成员 |
-| `PUT` | `/reports/{date}` | 保存草稿 | 成员 |
-| `POST` | `/reports/{date}/submit` | 提交（当天=按时，历史=补交） | 成员 |
-| `GET` | `/reports/{date}/revisions` | 修改历史 | 成员 |
-| `GET` | `/calendar` | 个人提交日历 | 成员 |
-| `GET` | `/orgs/{id}/reports` | 组织内日报列表 | 负责人 / 管理员 |
-| `GET` | `/orgs/{id}/stats` | 组织提交率统计 | 负责人 / 管理员 |
-| `GET` | `/orgs/{id}/missing` | 缺交名单 | 负责人 / 管理员 |
-| `GET` | `/admin/users` | 成员管理 | 管理员 |
-| `GET` | `/admin/audit` | 审计日志 | 管理员 |
-| `GET` | `/healthz` | 健康检查 | 公开（内网） |
+| `GET` | `/healthz` | 公开 | 健康检查 |
+| `GET` | `/meta/ui-strings` | 公开 | 界面文案 |
+| `POST` | `/auth/login` | 公开 | 登录，下发 HttpOnly Cookie |
+| `GET` | `/auth/me` | 登录 | 当前用户、角色与权限 |
+| `POST` | `/auth/logout` | 登录 | 退出并吊销会话 |
+| `GET` | `/meta/report-fields` | 登录 | 字段定义 |
+| `GET` | `/reports/today` | 登录 | 今日报告视图 |
+| `GET` | `/reports/{date}` | 登录 | 指定日期报告视图 |
+| `POST` | `/reports/{date}/submit` | 登录 | 提交/重新提交 |
 
-约定：列表接口统一 `?from=&to=&page=&page_size=`；日期一律使用 `YYYY-MM-DD` 字符串，服务端按配置时区解释。
+错误响应只携带机器可读的码与参数：
+
+```json
+{
+  "error": {
+    "code": "FIELD_REQUIRED",
+    "meta": { "field": "training_issue", "field_label": "我今天的训练问题" }
+  }
+}
+```
+
+前端据此查 `ui_strings` 中的 `error.FIELD_REQUIRED`（`{field_label} 不能为空`）并高亮对应输入框。
+
+提交示例：
+
+```bash
+curl -c cookie.txt -X POST http://127.0.0.1:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' -H 'X-Requested-With: daypost' \
+  -d '{"username":"admin","password":"***"}'
+
+curl -b cookie.txt -X POST http://127.0.0.1:8080/api/v1/reports/2026-12-07/submit \
+  -H 'Content-Type: application/json' -H 'X-Requested-With: daypost' \
+  -d '{"blocks":{"training_plan":"卧推 4×8","training_content":"完成","training_issue":"无","training_summary":"稳定"}}'
+```
+
+---
+
+## 自定义文案与字段
+
+这是本项目最重要的可维护性约定：**改文字不改代码**。
+
+```sql
+-- 改字段标签
+UPDATE report_fields SET label = '今日训练安排' WHERE field_key = 'training_plan';
+
+-- 改按钮文字
+UPDATE ui_strings SET text_value = '登录系统' WHERE text_key = 'login.submit';
+
+-- 新增一个字段（页面按 sort_order 自动出现）
+INSERT INTO report_fields (field_key, label, placeholder, is_required, max_length, sort_order, status, created_at, updated_at)
+VALUES ('training_rpe', '今日主观疲劳 (RPE)', '例如 7', 0, 32, 50, 'active',
+        strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+
+-- 停用字段（历史文件不受影响）
+UPDATE report_fields SET status = 'disabled' WHERE field_key = 'training_issue';
+```
+
+改完刷新页面即可生效，不需要重新编译或重启。
+
+缺失文案时前端会直接显示键名（例如 `report.title`）而不是内置兜底文字——漏配会在界面上立刻暴露，而不是被硬编码的默认值掩盖。
+
+---
+
+## 账号与成员管理
+
+v0.1 尚未提供管理后台，账号通过命令行创建与维护：
+
+```bash
+# 新增成员（不传 --password 会生成随机口令并只打印一次）
+go run ./cmd/server user add --username zhangsan --name 张三 --role member
+
+# 查看全部账号
+go run ./cmd/server user list
+
+# 重置口令（同时吊销该账号的全部登录态）
+go run ./cmd/server user passwd --username zhangsan
+```
+
+`--role` 取 `member` / `leader` / `admin`，`--org` 指定所属组织节点（默认根组织）。容器部署时把 `go run ./cmd/server` 换成 `docker compose exec daypost /app/daypost`。
 
 ---
 
 ## 部署
 
-目标运行环境：**飞牛 OS（fnOS）上的 Docker 服务，仅内网可达。**
+目标环境：**飞牛 OS（fnOS）等 NAS 上的 Docker 服务，仅内网可达。**
+
+```bash
+cp .env.example .env      # 至少填写 DAYPOST_SECRET 与 DAYPOST_ADMIN_PASSWORD
+docker compose up -d --build
+# 打开 http://<nas-ip>:8080
+```
 
 ```yaml
-# docker-compose.yml（示意）
 services:
   daypost:
-    image: ghcr.io/<owner>/daypost:latest
-    container_name: daypost
+    build: .
     restart: unless-stopped
-    ports:
-      - "8080:8080"
-    env_file: .env
-    volumes:
-      - ./data:/app/data          # 数据库 + 附件 + 备份
+    ports: ["8080:8080"]
+    env_file: [.env]
+    volumes: [./data:/app/data]   # 必须持久化
     healthcheck:
       test: ["CMD", "/app/daypost", "healthcheck"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
 ```
 
 部署要点：
 
-1. **数据卷必须持久化**：`./data` 挂载到 NAS 的存储池，容器重建不丢数据。
-2. **`restart: unless-stopped`**：NAS 断电或重启后服务自动恢复。
-3. **时间必须正确**：容器内 `TZ=Asia/Shanghai`，否则「当天」的判定会漂移。
-4. **反向代理与 HTTPS**：建议走飞牛自带反代或 Nginx，绑定内网域名，启用自签或内网 CA 证书。
-5. **备份**：SQLite 使用 `VACUUM INTO` 做热备份；附件目录随 NAS 快照策略一并备份。备份产物与运行数据分离存放。
-6. **网络边界**：服务只监听内网，不配置公网端口映射；如需外网访问，走 VPN 而非直接暴露。
+1. **`./data` 必须落在持久卷上**——容器重建不丢数据。
+2. **`TZ` 必须正确**——容器的日期归属依赖它，静态镜像还需要 `zoneinfo`（Dockerfile 已处理）。
+3. **`restart: unless-stopped`**——NAS 重启后自动恢复。
+4. **备份**：SQLite 用 `VACUUM INTO` 做热备（不要在 WAL 模式下直接 `cp`），报告目录随 NAS 快照策略备份。
+5. **网络边界**：只监听内网，不做公网端口映射；需要外网访问请走 VPN。
 
 ---
 
@@ -367,97 +370,92 @@ services:
 
 ```
 daypost/
-├── cmd/
-│   └── server/            # 程序入口
+├── cmd/server/            # 入口：装配依赖、优雅关闭、healthcheck 与 user 子命令
 ├── internal/
-│   ├── auth/              # 登录、会话、权限判定
-│   ├── org/               # 组织树与成员归属
-│   ├── report/            # 日报领域：提交、补交、版本
-│   ├── stats/             # 统计与缺交推导
-│   ├── weekly/            # 周聚合（v0.2+）
-│   ├── outbox/            # 出站队列与推送工作器（v0.3+）
-│   ├── storage/           # 数据库与附件存储
-│   └── httpapi/           # 路由、中间件、DTO
-├── migrations/            # 数据库迁移脚本
-├── web/                   # 前端（React + Vite）
-├── docs/                  # 设计文档、接口说明
-├── deploy/                # Dockerfile、compose、反代样例
-├── .env.example
-├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── SECURITY.md
-└── LICENSE
+│   ├── config/            # 环境变量与 .env 解析、校验
+│   ├── domain/            # 领域类型、错误码、截止时刻
+│   ├── clock/             # 可替换时间源（测试用）
+│   ├── storage/           # 数据库连接、迁移器、SQL 脚本
+│   │   └── migrations/    # 0001_init.sql、0002_seed.sql
+│   ├── store/             # 唯一持有 SQL 的一层
+│   ├── auth/              # argon2id 哈希、会话管理
+│   ├── report/            # 提交规则、Markdown 渲染与解析、文件存储
+│   ├── httpapi/           # 路由、中间件、处理函数、响应编码
+│   └── webui/             # 内嵌前端（static/）与文案注入
+├── docs/                  # 数据模型文档、截图
+├── scripts/db-inspect.sh  # 数据库体检脚本
+├── Dockerfile / docker-compose.yml / Makefile
+└── .env.example
 ```
 
-边界约定：`internal/*` 之间的依赖方向单向收敛到 `storage`；`httpapi` 只做协议转换，不承载业务规则；业务规则可脱离 HTTP 单独测试。
+---
+
+## 测试
+
+```bash
+make test     # go test ./...
+make check    # fmt + vet + test
+```
+
+覆盖重点：
+
+- **领域规则**：按时/迟交/补交判定、补交窗口、未来日期拒绝、必填与长度校验（表驱动）。
+- **Markdown 往返**：正文含标题与伪标记时仍能正确回读；字段改标签后历史文件依旧可读。
+- **存储层**：迁移幂等、种子数据完整、group 预留区为空。
+- **协议层**：未登录 401、错误口令、Cookie 为 HttpOnly、校验错误带 `meta.field`、CSRF 拦截、未知接口返回 JSON 404。
+- **前端**：用无头浏览器验证登录 → 四字段渲染 → 提交 → 刷新回填 → 退出，并断言无横向溢出、输入框均有 `label` 关联。
 
 ---
 
 ## 路线图
 
-- [x] 项目立项与文档基线（`v0.1` 前）
-- [ ] 身份认证与组织建模
-- [ ] 日报提交、修改与版本留痕
-- [ ] 往期补交与状态区分
-- [ ] 组织看板、缺交统计、CSV 导出
-- [ ] 管理后台与审计日志
+- [x] 身份认证（argon2id + 服务端会话）
+- [x] 角色与权限点建模
+- [x] 字段定义与界面文案外置
+- [x] 今日报告提交、重新提交与版本归档
+- [x] 往期补交（带期限与类型标记）
+- [x] Markdown 正文存储与历史版本
+- [x] 审计日志、健康检查、容器化与迁移
+- [x] 组织层级与 `group` 结构预留
+- [ ] 组织看板、缺交名单、CSV 导出
 - [ ] 周聚合视图
 - [ ] 周总结推送至 QQ 群
 - [ ] 提醒与催报
-- [ ] 运维收口：备份、健康检查、恢复演练
-
-详见 [CHANGELOG.md](./CHANGELOG.md) 与仓库 Issues。
+- [ ] 备份与恢复演练
 
 ---
 
 ## 常见问题
 
-**Q：为什么不做成移动 App？**
-内网服务以浏览器为唯一客户端，手机浏览器即可完成提交，避免 App 的发布与分发成本。
+**为什么正文存成文件而不是数据库？**
+长文本、以人读为主、需要能直接打开与备份。Markdown 天然满足；数据库只留元数据与摘要，避免同一份内容两处存储。详见 [docs/DATA-MODEL.md](docs/DATA-MODEL.md)。
 
-**Q：日报数据会被用来考核吗？**
-系统本身只做记录与统计，不提供评分、排名、内容分析能力。数据用途由使用团队自行约定。
+**为什么前端不用 React？**
+两个视图、一个表单，不值得为它背上构建链和依赖升级负担。前后端在 HTTP 层严格分离，将来换前端不影响后端。
 
-**Q：能不能不登录直接提交？**
-不能。身份识别是补交留痕、组织统计与可见性控制的前提。
+**只有一条 `admin` 记录，怎么加成员？**
+用命令行：`daypost user add --username <账号> --role member`（详见[账号与成员管理](#账号与成员管理)）。管理界面是 v0.2 的优先事项——手写 argon2 哈希不现实，所以先提供了 CLI。
 
-**Q：数据库能用 MySQL 吗？**
-当前规划为 SQLite，另预留 PostgreSQL 驱动。新增驱动的成本集中在迁移脚本与少量方言差异，若有明确需求可评估。
+**日报会不会被用来考核？**
+系统只做记录与统计，不提供评分、排名、内容分析能力。数据如何使用由团队自行约定。
 
-**Q：断网或 NAS 重启会丢数据吗？**
-数据落盘在 NAS 持久卷上，容器重启不影响数据。真正需要防范的是磁盘故障，请依赖 NAS 的 RAID/快照与定期备份。
+**「今天」是按哪个时区算的？**
+按 `DAYPOST_TIMEZONE`（默认 `Asia/Shanghai`）。日期以 `DATE` 存、提交时间以 UTC 存，二者不混用。
 
 ---
 
 ## 贡献指南
 
-欢迎提交 Issue 与 Pull Request。流程与规范见 [CONTRIBUTING.md](./CONTRIBUTING.md)，核心要求：
-
-- 提交前运行 `go vet ./...`、`go test ./...` 与前端 `npm run lint`。
-- 一次 PR 解决一个问题，附上动机与验证方式。
-- 业务规则的改动需要同步更新 `docs/` 中的对应说明。
-- 参与本项目即表示同意遵守 [行为准则](./CODE_OF_CONDUCT.md)。
+见 [CONTRIBUTING.md](CONTRIBUTING.md)。核心约定：业务规则的改动必须补充测试；界面文字不允许写进代码；表结构变更必须提供可回滚的迁移脚本。
 
 ---
 
 ## 安全策略
 
-版本支持范围、漏洞上报方式与响应时限见 [SECURITY.md](./SECURITY.md)。**请勿在公开 Issue 中披露未修复的安全问题。**
-
----
-
-## 变更日志
-
-所有值得注意的变更记录在 [CHANGELOG.md](./CHANGELOG.md)，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+见 [SECURITY.md](SECURITY.md)。**请勿在公开 Issue 中披露未修复的安全问题。**
 
 ---
 
 ## 许可证
 
-本项目基于 [MIT License](./LICENSE) 开源。
-
----
-
-## 致谢
-
-感谢所有在内网环境里认真写日报、并愿意为流程提出改进意见的同事——需求来自真实的工作摩擦，本项目的价值也由它是否减少了摩擦来衡量。
+[MIT](LICENSE)

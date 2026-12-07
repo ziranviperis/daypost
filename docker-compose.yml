@@ -1,0 +1,33 @@
+services:
+  daypost:
+    build:
+      context: .
+      args:
+        VERSION: ${DAYPOST_VERSION:-dev}
+    image: daypost:${DAYPOST_VERSION:-dev}
+    container_name: daypost
+    restart: unless-stopped
+    ports:
+      - "${DAYPOST_PORT:-8080}:8080"
+    env_file:
+      - .env
+    environment:
+      # 显式固定时区：容器的日期归属规则依赖它
+      TZ: ${DAYPOST_TIMEZONE:-Asia/Shanghai}
+      DAYPOST_LISTEN: ":8080"
+      DAYPOST_DATA_DIR: "/app/data"
+      DAYPOST_DB_PATH: "/app/data/daypost.db"
+    volumes:
+      # 必须落在 NAS 的持久卷上，否则容器重建会丢数据
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "/app/daypost", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,103 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"daypost/internal/domain"
+)
+
+// ReportByUserDate 读取某用户某日的报告元数据；不存在时返回 (nil, nil)。
+func (s *Store) ReportByUserDate(ctx context.Context, userID int64, date string) (*domain.Report, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, user_id, report_date, fill_type, version, content_sha256, submitted_at
+		FROM reports
+		WHERE user_id = ? AND report_date = ?`, userID, date)
+
+	var (
+		report      domain.Report
+		submittedAt string
+	)
+	err := row.Scan(&report.ID, &report.UserID, &report.Date, &report.FillType, &report.Version, &report.SHA256, &submittedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取报告失败: %w", err)
+	}
+	report.SubmittedAt, err = time.Parse(time.RFC3339, submittedAt)
+	if err != nil {
+		return nil, fmt.Errorf("解析提交时间失败: %w", err)
+	}
+	return &report, nil
+}
+
+// SubmitParams 是写入报告元数据的入参。正文不经过数据库。
+type SubmitParams struct {
+	UserID      int64
+	Date        string
+	FillType    string
+	SHA256      string
+	SubmittedAt time.Time
+	EditorID    int64
+}
+
+// SubmitReport 在单个事务内完成「报告 upsert + 版本历史写入」。
+//
+// 唯一约束 (user_id, report_date) 由数据库保证：同一人同一天只有一条报告，
+// 重复提交走 UPDATE 并把 version 加一，历史版本落 report_revisions。
+func (s *Store) SubmitReport(ctx context.Context, p SubmitParams) (*domain.Report, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	submittedAt := p.SubmittedAt.UTC().Format(time.RFC3339)
+
+	// group_id 显式写 NULL：v1 不涉及 group 层级，此列仅为 v2 预留。
+	row := tx.QueryRowContext(ctx, `
+		INSERT INTO reports
+			(user_id, report_date, status, fill_type, version, content_sha256, submitted_at, created_at, updated_at, group_id)
+		VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL)
+		ON CONFLICT (user_id, report_date) DO UPDATE SET
+			fill_type      = excluded.fill_type,
+			version        = reports.version + 1,
+			content_sha256 = excluded.content_sha256,
+			submitted_at   = excluded.submitted_at,
+			updated_at     = excluded.updated_at
+		RETURNING id, version`,
+		p.UserID, p.Date, domain.StatusSubmitted, p.FillType, p.SHA256, submittedAt, now, now)
+
+	var (
+		reportID int64
+		version  int
+	)
+	if err := row.Scan(&reportID, &version); err != nil {
+		return nil, fmt.Errorf("写入报告失败: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO report_revisions (report_id, version, content_sha256, editor_id, created_at)
+		VALUES (?, ?, ?, ?, ?)`, reportID, version, p.SHA256, p.EditorID, now); err != nil {
+		return nil, fmt.Errorf("写入版本记录失败: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交事务失败: %w", err)
+	}
+
+	return &domain.Report{
+		ID:          reportID,
+		UserID:      p.UserID,
+		Date:        p.Date,
+		FillType:    p.FillType,
+		Version:     version,
+		SubmittedAt: p.SubmittedAt.UTC(),
+		SHA256:      p.SHA256,
+	}, nil
+}

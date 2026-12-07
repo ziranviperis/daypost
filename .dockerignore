@@ -1,0 +1,14 @@
+.git
+.gitignore
+.github
+bin
+data
+docs
+*.md
+!README.md
+.env
+.env.*
+!.env.example
+Makefile
+docker-compose.yml
+scripts
