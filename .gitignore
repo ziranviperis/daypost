@@ -1,0 +1,63 @@
+# ---- 操作系统 ----
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# ---- 运行时数据（绝不入库）----
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+/backups/
+/uploads/
+/attachments/
+
+# ---- 配置与密钥 ----
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets/
+
+# ---- Go ----
+# 二进制产物
+/bin/
+/dist/
+daypost
+daypost.exe
+*.exe
+*.test
+*.out
+coverage.txt
+coverage.html
+vendor/
+go.work
+go.work.sum
+
+# ---- Node / 前端 ----
+node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# ---- 编辑器 / IDE ----
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.example.json
+*.iml
+.history/
+
+# ---- 日志与临时文件 ----
+*.log
+logs/
+tmp/
+.cache/

@@ -1,0 +1,62 @@
+name: Bug 报告
+description: 报告一个可复现的缺陷
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索是否已有相同 Issue。
+        **请勿粘贴真实的日报内容、姓名、内部域名或任何密钥。**
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象描述
+      description: 发生了什么？期望的结果是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 以成员身份登录
+        2. 进入「我的日报」，选择昨天
+        3. 点击提交
+        4. 出现错误
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 镜像标签或 `git describe --tags` 的输出
+    validations:
+      required: true
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: 部署方式
+      options:
+        - Docker Compose
+        - 本地 go run
+        - 其他（在补充说明中描述）
+    validations:
+      required: true
+  - type: dropdown
+    id: db
+    attributes:
+      label: 数据库
+      options:
+        - SQLite
+        - PostgreSQL
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志片段
+      description: 相关日志。请先脱敏。
+      render: shell
+    validations:
+      required: false
