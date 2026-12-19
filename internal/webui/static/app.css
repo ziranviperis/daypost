@@ -21,6 +21,7 @@
   --hm-3:#84d3a2;
   --hm-4:#3fa56b;
   --hm-5:#1c6f47;
+  --hm-6:#f6d3d1;
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --mono:"Cascadia Mono",Consolas,ui-monospace,monospace;
 }
@@ -180,7 +181,8 @@ textarea.tall{min-height:84px}
 .editor-body::-webkit-scrollbar-thumb{background:#d7dde5;border-radius:4px;border:2px solid var(--surface)}
 
 /* ---------- 底部操作 ---------- */
-.card-foot{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+.card-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:6px}
+.draft-status{margin-right:auto;font-size:12px;color:#9aa3af}
 .btn-primary{
   display:inline-flex;align-items:center;justify-content:center;gap:7px;
   height:40px;padding:0 20px;border-radius:8px;
@@ -216,7 +218,7 @@ textarea.tall{min-height:84px}
 /* ---------- 热力图（26 列 × 7 行，周日为一周第一天） ---------- */
 .hm{display:flex;flex-direction:column;gap:10px}
 .hm-scroll{overflow-x:auto;padding-bottom:4px}
-.hm-months{display:grid;grid-template-columns:repeat(36,12px);column-gap:3px;margin-left:31px;height:16px}
+.hm-months{display:grid;grid-auto-flow:column;grid-auto-columns:12px;column-gap:3px;margin-left:31px;height:16px}
 .hm-months span{font-size:11px;color:var(--muted);white-space:nowrap}
 .hm-body{display:flex;gap:7px}
 .hm-weekdays{display:grid;grid-template-rows:repeat(7,12px);row-gap:3px;width:24px;flex-shrink:0}
@@ -229,6 +231,7 @@ textarea.tall{min-height:84px}
 .hm-cell.lv3{background:var(--hm-3)}
 .hm-cell.lv4{background:var(--hm-4)}
 .hm-cell.lv5{background:var(--hm-5)}
+.hm-cell.lv6{background:var(--hm-6)}
 /* 超过「近半年」的旧列，越靠左越淡 */
 .hm-cell.fade-1{opacity:.88}
 .hm-cell.fade-2{opacity:.78}

@@ -30,6 +30,8 @@ type Config struct {
 	DeadlineSpec   string
 	SessionTTL     time.Duration
 	LogLevel       string
+	SecureCookie   bool // 会话 Cookie 是否带 Secure（HTTPS 部署时打开）
+	TrustProxy     bool // 是否信任 X-Forwarded-For 里的客户端 IP
 }
 
 // Location 解析业务时区。
@@ -55,6 +57,8 @@ func Load() (*Config, error) {
 	}
 
 	debug := get("DAYPOST_DEBUG", "") == "1" || strings.EqualFold(get("DAYPOST_DEBUG", ""), "true")
+	secureCookie := get("DAYPOST_SECURE_COOKIE", "") == "1" || strings.EqualFold(get("DAYPOST_SECURE_COOKIE", ""), "true")
+	trustProxy := get("DAYPOST_TRUST_PROXY", "") == "1" || strings.EqualFold(get("DAYPOST_TRUST_PROXY", ""), "true")
 	dataDir := get("DAYPOST_DATA_DIR", "")
 	if dataDir == "" {
 		if debug {
@@ -84,6 +88,8 @@ func Load() (*Config, error) {
 		Timezone:      get("DAYPOST_TIMEZONE", "Asia/Shanghai"),
 		DeadlineSpec:  get("DAYPOST_SUBMIT_DEADLINE", "24:00"),
 		LogLevel:      get("DAYPOST_LOG_LEVEL", "info"),
+		SecureCookie:  secureCookie,
+		TrustProxy:    trustProxy,
 	}
 
 	if cfg.AdminName == "" {

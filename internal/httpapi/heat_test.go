@@ -7,8 +7,8 @@ func TestHeatLevelForScore(t *testing.T) {
 		score int
 		want  int
 	}{
-		{0, heatLevelScoreBase},
-		{59, heatLevelScoreBase},
+		{0, heatLevelScoreLow},
+		{59, heatLevelScoreLow},
 		{60, heatLevelScoreBase},
 		{69, heatLevelScoreBase},
 		{70, heatLevelScoreMid},

@@ -214,7 +214,7 @@ func TestUnauthenticatedRedirectsToLogin(t *testing.T) {
 	}
 }
 
-func TestStudentHomeShowsCalendarWithoutSubmission(t *testing.T) {
+func TestStudentHomeShowsHeatmapWithoutSubmission(t *testing.T) {
 	h := newHarness(t)
 	client := h.client(t)
 	h.login(t, client, "stu1")
@@ -336,6 +336,68 @@ func TestLogoutClearsSession(t *testing.T) {
 	response, _ = h.get(t, client, "/")
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("退出后访问首页应跳登录页，实际 %d", response.StatusCode)
+	}
+}
+
+func TestDraftSavedForAnyDateAndClearedOnSubmit(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	draftBody := `{"blocks":{"plan":"草稿计划","content":"草稿内容","issue":"草稿问题","reflect":"草稿反思"}}`
+	request, err := http.NewRequest(http.MethodPost, h.server.URL+"/draft", strings.NewReader(draftBody))
+	if err != nil {
+		t.Fatalf("构造请求失败: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Requested-With", "daypost")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("保存草稿失败: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("保存草稿应返回 200，实际 %d", response.StatusCode)
+	}
+
+	// 草稿不分日期：打开哪一天都能看到同一份草稿
+	for _, date := range []string{"2026-12-08", "2026-12-05"} {
+		_, body := h.get(t, client, "/report/"+date)
+		if !strings.Contains(body, "草稿计划") || !strings.Contains(body, "草稿反思") {
+			t.Errorf("打开 %s 时应回填草稿", date)
+		}
+	}
+
+	// 提交后草稿被清掉
+	response, body := h.postForm(t, client, "/report/2026-12-08", validForm())
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("提交应跳转，实际 %d: %s", response.StatusCode, body)
+	}
+	_, page := h.get(t, client, "/report/2026-12-05")
+	if strings.Contains(page, "草稿计划") {
+		t.Error("提交后草稿应被清除")
+	}
+}
+
+func TestLoginRateLimited(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+
+	for i := 0; i < 5; i++ {
+		response, _ := h.postForm(t, client, "/login", url.Values{
+			"username": {"stu1"},
+			"password": {"wrong"},
+		})
+		if response.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("第 %d 次错误登录应返回 401，实际 %d", i+1, response.StatusCode)
+		}
+	}
+	response, body := h.postForm(t, client, "/login", url.Values{
+		"username": {"stu1"},
+		"password": {testPassword},
+	})
+	if response.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("连续失败 5 次后应被限速 429，实际 %d: %s", response.StatusCode, body)
 	}
 }
 

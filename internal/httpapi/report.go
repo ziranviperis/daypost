@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"time"
@@ -58,7 +59,34 @@ func (d Deps) handleReportPage(w http.ResponseWriter, r *http.Request, user *dom
 	if blocks == nil {
 		blocks = map[string]string{}
 	}
+	// 用户草稿（一个用户一份，不分日期）：有草稿就优先回填
+	if draftBlocks, ok, err := d.Reports.LoadDraft(r.Context(), user); err != nil {
+		d.Logger.Warn("读取草稿失败", "user_id", user.ID, "error", err)
+	} else if ok && len(draftBlocks) > 0 {
+		blocks = draftBlocks
+	}
 	d.renderReportPage(w, r, user, date, view.Fields, blocks, http.StatusOK, "")
+}
+
+type draftRequest struct {
+	Blocks map[string]string `json:"blocks"`
+}
+
+// handleSaveDraft 保存用户草稿：一个用户只保留一份，与日期无关。
+func (d Deps) handleSaveDraft(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	var req draftRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || req.Blocks == nil {
+		writeJSONError(w, http.StatusBadRequest, domain.CodePayloadInvalid)
+		return
+	}
+	if err := d.Reports.SaveDraft(r.Context(), user, req.Blocks); err != nil {
+		d.Logger.Error("保存草稿失败", "user_id", user.ID, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, domain.CodeInternal)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // renderReportPage 渲染提交/修改表单。blocks 是当前要回填的内容。

@@ -156,7 +156,8 @@ func run() error {
 		Logger:       logger,
 		Version:      version,
 		Debug:        cfg.Debug,
-		SecureCookie: false,
+		SecureCookie: cfg.SecureCookie,
+		TrustProxy:   cfg.TrustProxy,
 	})
 
 	server := &http.Server{
@@ -168,7 +169,7 @@ func run() error {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	go janitor(runCtx, st, logger)
+	go janitor(runCtx, st, attachments, logger)
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -273,24 +274,36 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin)
 }
 
-// janitor 定期清理过期会话。
-func janitor(ctx context.Context, st *store.Store, logger *slog.Logger) {
+// janitor 定期清理过期会话与孤儿附件。
+func janitor(ctx context.Context, st *store.Store, attachments *report.AttachmentService, logger *slog.Logger) {
 	ticker := time.NewTicker(6 * time.Hour)
 	defer ticker.Stop()
 
+	runOnce := func() {
+		removed, err := st.DeleteExpiredSessions(ctx, time.Now())
+		if err != nil {
+			logger.Warn("清理过期会话失败", "error", err)
+		} else if removed > 0 {
+			logger.Info("已清理过期会话", "count", removed)
+		}
+		// 仅清理「未绑定报告且超过 24 小时」的孤儿附件，给刚上传还没提交的图留窗口
+		if attachments != nil {
+			n, err := attachments.CleanupOrphans(ctx, time.Now().Add(-24*time.Hour))
+			if err != nil {
+				logger.Warn("清理孤儿附件失败", "error", err)
+			} else if n > 0 {
+				logger.Info("已清理孤儿附件", "count", n)
+			}
+		}
+	}
+
+	runOnce()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			removed, err := st.DeleteExpiredSessions(ctx, time.Now())
-			if err != nil {
-				logger.Warn("清理过期会话失败", "error", err)
-				continue
-			}
-			if removed > 0 {
-				logger.Info("已清理过期会话", "count", removed)
-			}
+			runOnce()
 		}
 	}
 }

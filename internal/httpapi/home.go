@@ -13,7 +13,7 @@ import (
 // 现在没有实现；将来把函数赋给 Deps.Scores，热力图就会自动按分数分档，布局不用动。
 type ScoreFunc func(ctx context.Context, userID int64, from, to string) (map[string]int, error)
 
-// 热力等级（与 CSS 里的 --hm-0 … --hm-5 一一对应）：
+// 热力等级（与 CSS 里的 --hm-0 … --hm-6 一一对应）：
 //
 //	0 未提交          灰
 //	1 已提交，待评审   浅绿
@@ -21,6 +21,7 @@ type ScoreFunc func(ctx context.Context, userID int64, from, to string) (map[str
 //	3 评审 70–79      中绿
 //	4 评审 80–89      深绿
 //	5 评审 90–100     墨绿
+//	6 评审 < 60       浅红
 const (
 	heatLevelNone      = 0
 	heatLevelPending   = 1 // 已提交，还没有评分
@@ -28,9 +29,10 @@ const (
 	heatLevelScoreMid  = 3 // 70–79
 	heatLevelScoreHigh = 4 // 80–89
 	heatLevelScoreTop  = 5 // 90–100
+	heatLevelScoreLow  = 6 // < 60，浅红
 )
 
-// heatLevelForScore 把 0–100 的评审分数映射到 2–5 档（低于 60 也归入最低的浅绿档）。
+// heatLevelForScore 把 0–100 的评审分数映射到热力等级。
 func heatLevelForScore(score int) int {
 	switch {
 	case score >= 90:
@@ -39,8 +41,10 @@ func heatLevelForScore(score int) int {
 		return heatLevelScoreHigh
 	case score >= 70:
 		return heatLevelScoreMid
-	default:
+	case score >= 60:
 		return heatLevelScoreBase
+	default:
+		return heatLevelScoreLow
 	}
 }
 

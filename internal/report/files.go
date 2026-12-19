@@ -17,20 +17,30 @@ import (
 // 选择文件而非数据库的原因：正文是长文本、以人读为主、需要能直接打开查看与备份，
 // Markdown 天然满足；数据库只保存元数据与内容摘要，避免同一份正文两处存储产生分歧。
 type Files struct {
-	root string
+	root      string
+	draftRoot string
 }
 
-// NewFiles 创建报告目录并返回文件存储。
+// NewFiles 创建报告与草稿目录并返回文件存储。
 func NewFiles(dataDir string) (*Files, error) {
 	root := filepath.Join(dataDir, "reports")
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, fmt.Errorf("创建报告目录失败: %w", err)
 	}
-	return &Files{root: root}, nil
+	draftRoot := filepath.Join(dataDir, "drafts")
+	if err := os.MkdirAll(draftRoot, 0o750); err != nil {
+		return nil, fmt.Errorf("创建草稿目录失败: %w", err)
+	}
+	return &Files{root: root, draftRoot: draftRoot}, nil
 }
 
 // Root 返回报告根目录，供日志与运维脚本使用。
 func (f *Files) Root() string { return f.root }
+
+// DraftPath 返回某用户草稿文件的路径：一个用户只保留一份草稿。
+func (f *Files) DraftPath(userID int64) string {
+	return filepath.Join(f.draftRoot, fmt.Sprintf("%d.md", userID))
+}
 
 // Path 返回某用户某日报告的当前版本路径。date 必须是已校验的 YYYY-MM-DD。
 func (f *Files) Path(userID int64, date string) string {

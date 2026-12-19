@@ -309,3 +309,78 @@ func assertCode(t *testing.T, err error, code string) *domain.Error {
 	}
 	return domainErr
 }
+
+func TestResubmitKeepsDisabledFieldContent(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
+	f := newFixture(t, now)
+
+	if _, err := f.service.Submit(context.Background(), f.user, "2026-12-07", validBlocks()); err != nil {
+		t.Fatalf("首次提交失败: %v", err)
+	}
+	if _, err := f.db.Exec(`UPDATE report_fields SET status = 'disabled' WHERE field_key = 'issue'`); err != nil {
+		t.Fatalf("停用字段失败: %v", err)
+	}
+
+	blocks := validBlocks()
+	delete(blocks, "issue")
+	if _, err := f.service.Submit(context.Background(), f.user, "2026-12-07", blocks); err != nil {
+		t.Fatalf("重新提交失败: %v", err)
+	}
+
+	raw, err := os.ReadFile(f.service.Files.Path(f.user.ID, "2026-12-07"))
+	if err != nil {
+		t.Fatalf("读取报告文件失败: %v", err)
+	}
+	if !strings.Contains(string(raw), "右肩略有不适") {
+		t.Errorf("停用字段的旧正文应保留在重新提交后的文件里:\n%s", raw)
+	}
+}
+
+func TestResubmitKeepsOriginalFillType(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
+	f := newFixture(t, now)
+
+	view, err := f.service.Submit(context.Background(), f.user, "2026-12-07", validBlocks())
+	if err != nil {
+		t.Fatalf("首次提交失败: %v", err)
+	}
+	if view.Report.FillType != domain.FillOnTime {
+		t.Fatalf("首次提交应为 on_time，实际 %q", view.Report.FillType)
+	}
+
+	// 之后把截止时刻改到 09:00（当前 10:00 已过），重新提交仍应保持首次的 on_time
+	f.service.Deadline = mustDeadline(t, "09:00")
+	view, err = f.service.Submit(context.Background(), f.user, "2026-12-07", validBlocks())
+	if err != nil {
+		t.Fatalf("重新提交失败: %v", err)
+	}
+	if view.Report.FillType != domain.FillOnTime {
+		t.Errorf("重新提交后 fill_type 应保持 on_time，实际 %q", view.Report.FillType)
+	}
+}
+
+func TestDraftLifecycle(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
+	f := newFixture(t, now)
+
+	if err := f.service.SaveDraft(context.Background(), f.user, map[string]string{
+		"plan": "草稿计划", "content": "草稿内容",
+	}); err != nil {
+		t.Fatalf("保存草稿失败: %v", err)
+	}
+
+	blocks, ok, err := f.service.LoadDraft(context.Background(), f.user)
+	if err != nil || !ok {
+		t.Fatalf("读取草稿失败: ok=%v err=%v", ok, err)
+	}
+	if blocks["plan"] != "草稿计划" || blocks["content"] != "草稿内容" {
+		t.Errorf("草稿内容回读不一致: %v", blocks)
+	}
+
+	if err := f.service.ClearDraft(f.user.ID); err != nil {
+		t.Fatalf("清理草稿失败: %v", err)
+	}
+	if _, ok, err := f.service.LoadDraft(context.Background(), f.user); err != nil || ok {
+		t.Errorf("清理后不应再有草稿: ok=%v err=%v", ok, err)
+	}
+}

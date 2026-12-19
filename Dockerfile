@@ -3,7 +3,7 @@
 # 纯 Go 实现（modernc.org/sqlite 不需要 CGO），因此可以静态编译进 distroless，
 # 镜像小、无 shell、无包管理器，攻击面最低。
 
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 
 WORKDIR /src
 

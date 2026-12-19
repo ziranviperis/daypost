@@ -4,7 +4,17 @@
   var editors = Array.prototype.slice.call(document.querySelectorAll('.editor[data-field]'));
   if (!editors.length) return;
 
-  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) {}
+  // 编辑器命令的统一收口：现在走 document.execCommand（已废弃但各浏览器仍稳定支持）。
+  // 将来若要换成自研 Selection API 或第三方编辑器，只改这个函数即可。
+  function runCommand(cmd, value) {
+    try {
+      return document.execCommand(cmd, false, value === undefined ? null : value);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  runCommand('defaultParagraphSeparator', 'p');
 
   var bodies = editors.map(function (ed) { return ed.querySelector('.editor-body'); }).filter(Boolean);
   var activeBody = null;
@@ -69,9 +79,10 @@
     var sel = window.getSelection();
     if (!sel || !sel.rangeCount || !body.contains(sel.anchorNode)) placeCaretAtEnd(body);
     var safeAlt = String(alt || '图片').replace(/"/g, '&quot;');
-    document.execCommand('insertHTML', false,
+    runCommand('insertHTML',
       '<p><img src="' + url + '" alt="' + safeAlt + '"></p><p><br></p>');
     grow(body);
+    scheduleDraft();
   }
 
   picker.addEventListener('change', function () {
@@ -147,12 +158,13 @@
     var body = barBody || activeBody;
     if (!body) return;
     if (btn.dataset.cmd) {
-      document.execCommand(btn.dataset.cmd, false, null);
+      runCommand(btn.dataset.cmd, null);
     } else if (btn.dataset.act === 'link') {
       var url = window.prompt('链接地址', 'https://');
-      if (url) document.execCommand('createLink', false, url);
+      if (url) runCommand('createLink', url);
     }
     if (body) grow(body);
+    scheduleDraft();
     updateBar();
   });
 
@@ -236,11 +248,12 @@
       picker.click();
       return;
     }
-    if (kind === 'ul') document.execCommand('insertUnorderedList', false, null);
-    if (kind === 'ol') document.execCommand('insertOrderedList', false, null);
-    if (kind === 'quote') document.execCommand('formatBlock', false, 'blockquote');
-    if (kind === 'code') document.execCommand('insertHTML', false, '<pre><code><br></code></pre>');
+    if (kind === 'ul') runCommand('insertUnorderedList', null);
+    if (kind === 'ol') runCommand('insertOrderedList', null);
+    if (kind === 'quote') runCommand('formatBlock', 'blockquote');
+    if (kind === 'code') runCommand('insertHTML', '<pre><code><br></code></pre>');
     grow(ctxBody);
+    scheduleDraft();
   });
 
   document.addEventListener('click', function (e) {
@@ -462,8 +475,9 @@
       }
       e.preventDefault();
       var text = (e.clipboardData || window.clipboardData).getData('text/plain');
-      document.execCommand('insertText', false, text);
+      runCommand('insertText', text);
       grow(body);
+      scheduleDraft();
     });
 
     ['dragover', 'drop'].forEach(function (evt) {
@@ -569,6 +583,46 @@
     walk(root);
     return out.join('\n\n');
   }
+
+  // ---------- 草稿自动保存：一个用户一份草稿，与日期无关 ----------
+  var draftStatus = document.getElementById('draft-status');
+  var draftTimer = null;
+
+  function serializeBlocks() {
+    var blocks = {};
+    editors.forEach(function (editor) {
+      var body = editor.querySelector('.editor-body');
+      var key = editor.getAttribute('data-field');
+      if (body && key) blocks[key] = toMarkdown(body);
+    });
+    return blocks;
+  }
+
+  function saveDraft() {
+    fetch('/draft', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'daypost'
+      },
+      body: JSON.stringify({ blocks: serializeBlocks() })
+    }).then(function (res) {
+      if (!res.ok) throw new Error('draft save failed');
+      if (draftStatus) draftStatus.hidden = false;
+    }).catch(function () {
+      // 草稿保存失败不打扰用户，提交时仍会按正式流程校验
+    });
+  }
+
+  function scheduleDraft() {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 1200);
+  }
+
+  bodies.forEach(function (body) {
+    body.addEventListener('input', scheduleDraft);
+  });
 
   var form = document.getElementById('report-form');
   if (form) {

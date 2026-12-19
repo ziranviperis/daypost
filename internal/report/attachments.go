@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"daypost/internal/domain"
 	"daypost/internal/store"
@@ -85,6 +86,51 @@ func (s *AttachmentService) Open(a *store.Attachment) ([]byte, error) {
 		return nil, fmt.Errorf("读取附件失败: %w", err)
 	}
 	return data, nil
+}
+
+// CleanupOrphans 清理孤儿附件：未绑定报告且创建时间早于 before 的记录。
+//
+// 先在数据库里删行，再删除「没有任何记录引用」的磁盘文件——
+// 文件按 sha 去重，多行可能指向同一个文件，所以不能按行直接删文件。
+func (s *AttachmentService) CleanupOrphans(ctx context.Context, before time.Time) (int, error) {
+	orphans, err := s.Store.ListOrphanAttachments(ctx, before)
+	if err != nil {
+		return 0, err
+	}
+	if len(orphans) == 0 {
+		return 0, nil
+	}
+
+	deleted := 0
+	for _, a := range orphans {
+		if err := s.Store.DeleteAttachment(ctx, a.ID); err != nil {
+			return deleted, err
+		}
+		deleted++
+	}
+
+	used, err := s.Store.AttachmentPaths(ctx)
+	if err != nil {
+		return deleted, err
+	}
+	dir := filepath.Join(s.Root, "img")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return deleted, nil
+		}
+		return deleted, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if !used[path] {
+			_ = os.Remove(path)
+		}
+	}
+	return deleted, nil
 }
 
 // Cleanup 清空所有上传文件（仅 debug 重置使用）。

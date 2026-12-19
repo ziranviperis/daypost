@@ -31,12 +31,16 @@ type Deps struct {
 	Version      string
 	Debug        bool
 	SecureCookie bool
+	TrustProxy   bool
 	// Scores 是 agent 评审的接入点，目前为 nil；接入后热力图按分数分档。
 	Scores ScoreFunc
+
+	loginLimit *loginLimiter
 }
 
 // NewRouter 组装全部路由。
 func NewRouter(d Deps) http.Handler {
+	d.loginLimit = newLoginLimiter()
 	mux := http.NewServeMux()
 
 	// 公开
@@ -50,6 +54,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("GET /report", d.page(d.handleReportToday))
 	mux.HandleFunc("GET /report/{date}", d.page(d.handleReportPage))
 	mux.HandleFunc("POST /report/{date}", d.page(d.handleSubmit))
+	mux.HandleFunc("POST /draft", d.api(d.handleSaveDraft))
 
 	// 图片上传与访问
 	mux.HandleFunc("POST /upload", d.api(d.handleUpload))
@@ -179,7 +184,7 @@ func (d Deps) requestLogger(next http.Handler) http.Handler {
 			"path", r.URL.Path,
 			"status", recorder.status,
 			"duration_ms", time.Since(start).Milliseconds(),
-			"ip", clientIP(r))
+			"ip", d.clientIP(r))
 	})
 }
 
@@ -218,13 +223,17 @@ func (d Deps) clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
-// clientIP 取自反向代理头或连接地址。
-func clientIP(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-		if first, _, ok := strings.Cut(forwarded, ","); ok {
-			return strings.TrimSpace(first)
+// clientIP 返回客户端 IP。
+// 只有显式打开 DAYPOST_TRUST_PROXY 时才读取 X-Forwarded-For（反向代理部署），
+// 否则使用连接地址，避免客户端伪造审计与限速用的 IP。
+func (d Deps) clientIP(r *http.Request) string {
+	if d.TrustProxy {
+		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+			if first, _, ok := strings.Cut(forwarded, ","); ok {
+				return strings.TrimSpace(first)
+			}
+			return strings.TrimSpace(forwarded)
 		}
-		return strings.TrimSpace(forwarded)
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

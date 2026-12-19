@@ -21,10 +21,17 @@ type Meta struct {
 	SubmittedAt time.Time
 }
 
+// Section 是文件里的一个小节（记录标题与字段键，保持文件中的顺序）。
+type Section struct {
+	Key   string
+	Label string
+}
+
 // Document 是解析后的 Markdown 文档。
 type Document struct {
-	Meta   map[string]string
-	Blocks map[string]string
+	Meta     map[string]string
+	Blocks   map[string]string
+	Sections []Section
 }
 
 // sectionPattern 匹配字段小节标题行。
@@ -130,6 +137,7 @@ func ParseMarkdown(raw []byte) (*Document, error) {
 
 	matches := sectionPattern.FindAllStringSubmatchIndex(body, -1)
 	for i, match := range matches {
+		label := strings.TrimSpace(body[match[2]:match[3]])
 		key := body[match[4]:match[5]]
 		start := match[1]
 		end := len(body)
@@ -137,6 +145,7 @@ func ParseMarkdown(raw []byte) (*Document, error) {
 			end = matches[i+1][0]
 		}
 		doc.Blocks[key] = unescapeContent(strings.TrimSpace(body[start:end]))
+		doc.Sections = append(doc.Sections, Section{Key: key, Label: label})
 	}
 	return doc, nil
 }

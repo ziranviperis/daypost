@@ -3,6 +3,8 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"daypost/internal/auth"
 	"daypost/internal/domain"
@@ -13,6 +15,67 @@ type loginPageData struct {
 	baseData
 	Error    string
 	Username string
+}
+
+// loginLimiter 按客户端 IP 记录连续登录失败次数，达到阈值后锁定一段时间。
+// 纯内存实现：单实例部署足够，进程重启清零。
+type loginLimiter struct {
+	mu       sync.Mutex
+	failures map[string]*loginFailure
+}
+
+type loginFailure struct {
+	count int
+	until time.Time
+}
+
+const (
+	loginMaxFailures = 5
+	loginLockWindow  = 15 * time.Minute
+)
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{failures: map[string]*loginFailure{}}
+}
+
+// blocked 判断该 IP 当前是否处于锁定状态。
+func (l *loginLimiter) blocked(ip string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.failures[ip]
+	if !ok {
+		return false
+	}
+	if !entry.until.IsZero() {
+		if now.After(entry.until) {
+			delete(l.failures, ip)
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// fail 记录一次失败；达到阈值后开始锁定。
+func (l *loginLimiter) fail(ip string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.failures[ip]
+	if !ok {
+		entry = &loginFailure{}
+		l.failures[ip] = entry
+	}
+	entry.count++
+	if entry.count >= loginMaxFailures {
+		entry.until = now.Add(loginLockWindow)
+	}
+}
+
+// reset 在登录成功后清除该 IP 的失败记录。
+func (l *loginLimiter) reset(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.failures, ip)
 }
 
 func (d Deps) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -37,8 +100,22 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	password := r.PostFormValue("password")
+	ip := d.clientIP(r)
+	now := d.Clock.Now()
+
+	if d.loginLimit != nil && d.loginLimit.blocked(ip, now) {
+		d.renderPage(w, http.StatusTooManyRequests, "login", loginPageData{
+			baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
+			Error:    "尝试次数过多，请稍后再试",
+			Username: username,
+		})
+		return
+	}
 
 	fail := func(msg string) {
+		if d.loginLimit != nil {
+			d.loginLimit.fail(ip, now)
+		}
 		d.renderPage(w, http.StatusUnauthorized, "login", loginPageData{
 			baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
 			Error:    msg,
@@ -47,7 +124,11 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if username == "" || password == "" {
-		fail("请输入账号和密码")
+		d.renderPage(w, http.StatusUnauthorized, "login", loginPageData{
+			baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
+			Error:    "请输入账号和密码",
+			Username: username,
+		})
 		return
 	}
 
@@ -79,11 +160,14 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, expiresAt, err := d.Sessions.Issue(r.Context(), record.User.ID, clientIP(r), r.UserAgent())
+	token, expiresAt, err := d.Sessions.Issue(r.Context(), record.User.ID, ip, r.UserAgent())
 	if err != nil {
 		d.Logger.Error("创建会话失败", "user_id", record.User.ID, "error", err)
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
+	}
+	if d.loginLimit != nil {
+		d.loginLimit.reset(ip)
 	}
 	d.setSessionCookie(w, token, expiresAt)
 
@@ -120,7 +204,7 @@ func (d Deps) audit(r *http.Request, actorID int64, action, targetType, targetID
 		Action:     action,
 		TargetType: targetType,
 		TargetID:   targetID,
-		IP:         clientIP(r),
+		IP:         d.clientIP(r),
 	}
 	if err := d.Store.Audit(r.Context(), params); err != nil {
 		d.Logger.Warn("写入审计日志失败", "action", action, "error", err)
