@@ -54,45 +54,84 @@
   </div>
 </section>
 {{else if .TeacherMode}}
-<section class="card">
-  <header class="card-head">
-    <div class="card-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-    </div>
-    <h1 class="card-title">组提交情况</h1>
-    <div class="date-nav">
-      <a class="date-nav-btn" href="{{.BoardPrevURL}}" aria-label="前一天">‹</a>
-      <span class="date-nav-label">{{.BoardDateLabel}}</span>
-      {{if .BoardNextURL}}<a class="date-nav-btn" href="{{.BoardNextURL}}" aria-label="后一天">›</a>{{else}}<span class="date-nav-btn is-disabled">›</span>{{end}}
-    </div>
-  </header>
-  <div class="card-body">
-    {{range .Groups}}
-    <div class="group-board">
-      <div class="group-board-head">
-        <span class="group-name">{{.Name}}</span>
-        <span class="group-count">{{.Submitted}} / {{.Total}} 已提交</span>
+<div class="board-grid">
+  <aside class="card board-cal">
+    <div class="card-body">
+      <div class="cal-head">
+        <a class="cal-nav" href="{{.CalPrevURL}}" aria-label="上个月">‹</a>
+        <div class="cal-title">{{.CalMonthTitle}}</div>
+        <a class="cal-nav" href="{{.CalNextURL}}" aria-label="下个月">›</a>
       </div>
-      {{if .Members}}
-      <ul class="member-list">
-        {{range .Members}}
-        <li class="member-row">
-          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
-          <span class="member-name">{{.DisplayName}}</span>
-          <span class="member-username">{{.Username}}</span>
-          {{if .Submitted}}<a class="btn-ghost btn-sm" href="{{.ReportURL}}">查看报告</a>{{else}}<span class="status-pill">未提交</span>{{end}}
-        </li>
+      <div class="cal-week">
+        <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+      </div>
+      <div class="cal-grid">
+        {{range .CalCells}}
+          {{if .Empty}}<span class="cal-day cal-day--empty"></span>
+          {{else if .Future}}<span class="cal-day cal-day--future"><span class="cal-num">{{.Day}}</span></span>
+          {{else}}<a class="cal-day{{if .Selected}} is-selected{{end}}{{if .Today}} is-today{{end}}" href="{{.URL}}"><span class="cal-num">{{.Day}}</span>{{if .Dot}}<span class="cal-dot is-{{.Dot}}"></span>{{end}}</a>{{end}}
         {{end}}
-      </ul>
+      </div>
+    </div>
+  </aside>
+
+  <section class="card board-main">
+    <header class="card-head">
+      <div class="card-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
+      <div>
+        <h1 class="card-title">组提交情况</h1>
+        <p class="card-sub">{{.BoardDateLabel}}</p>
+      </div>
+    </header>
+    <div class="card-body">
+      {{range .Groups}}
+      <div class="group-board">
+        <div class="group-board-head">
+          <button class="group-toggle" type="button" data-group-toggle="{{.ID}}" aria-expanded="true" aria-controls="group-body-{{.ID}}">
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            <span class="group-name">{{.Name}}</span>
+            <span class="group-count">{{.Submitted}} / {{.Total}} 已提交</span>
+          </button>
+          <button class="summary-btn" type="button" data-modal-summary data-group-name="{{.Name}}">汇总报告</button>
+        </div>
+        <div class="group-members" id="group-body-{{.ID}}">
+          {{if .Members}}
+          <ul class="member-list">
+            {{range .Members}}
+            <li class="member-row">
+              <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+              <span class="member-name">{{.DisplayName}}</span>
+              <span class="member-username">{{.Username}}</span>
+              {{if .Submitted}}<a class="btn-ghost btn-sm" href="{{.ReportURL}}" data-modal-report data-report-title="{{.DisplayName}} 的报告" data-report-sub="{{.Username}} · {{$.BoardDateLabel}}">查看报告</a>{{else}}<span class="status-pill">未提交</span>{{end}}
+            </li>
+            {{end}}
+          </ul>
+          {{else}}
+          <p class="muted">组里还没有成员</p>
+          {{end}}
+        </div>
+      </div>
       {{else}}
-      <p class="muted">组里还没有成员</p>
+      <p class="muted">还没有分配给你的组{{if .CanCreateGroup}}，去「组管理」创建{{end}}。</p>
       {{end}}
     </div>
-    {{else}}
-    <p class="muted">还没有分配给你的组{{if .CanCreateGroup}}，去「组管理」创建{{end}}。</p>
-    {{end}}
+  </section>
+</div>
+
+<div class="modal-backdrop" id="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="modal-title"></div>
+        <div class="modal-sub" id="modal-sub"></div>
+      </div>
+      <button class="modal-close" type="button" id="modal-close" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
   </div>
-</section>
+</div>
 {{else}}
 <section class="card">
   <div class="card-body">

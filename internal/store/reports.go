@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"daypost/internal/domain"
@@ -58,6 +59,41 @@ func (s *Store) SubmittedDates(ctx context.Context, userID int64, from, to strin
 		return nil, fmt.Errorf("读取提交日期失败: %w", err)
 	}
 	return dates, nil
+}
+
+// SubmittedCountsByDate 返回 [from, to] 内每天、给定用户里已提交报告的人数。
+func (s *Store) SubmittedCountsByDate(ctx context.Context, from, to string, userIDs []int64) (map[string]int, error) {
+	result := map[string]int{}
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+	placeholders := make([]string, len(userIDs))
+	args := make([]any, 0, len(userIDs)+2)
+	args = append(args, from, to)
+	for i, id := range userIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	query := `SELECT report_date, COUNT(*) FROM reports
+		WHERE report_date >= ? AND report_date <= ? AND user_id IN (` + strings.Join(placeholders, ",") + `)
+		GROUP BY report_date`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("统计提交人数失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var date string
+		var n int
+		if err := rows.Scan(&date, &n); err != nil {
+			return nil, fmt.Errorf("统计提交人数失败: %w", err)
+		}
+		result[date] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("统计提交人数失败: %w", err)
+	}
+	return result, nil
 }
 
 // SubmitParams 是写入报告元数据的入参。正文不经过数据库。

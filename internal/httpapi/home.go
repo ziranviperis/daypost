@@ -90,6 +90,12 @@ type homeData struct {
 	BoardTodayURL  string
 	Groups         []groupBoard
 	CanCreateGroup bool
+
+	// 教师首页左侧日历：按天显示全体学生的提交情况圆点
+	CalMonthTitle string
+	CalPrevURL    string
+	CalNextURL    string
+	CalCells      []teacherDayCell
 }
 
 // 热力图列数：填满卡片宽度并右侧留出一列空余。

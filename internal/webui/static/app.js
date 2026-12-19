@@ -772,3 +772,84 @@
     if (e.key === 'Escape') closeMenu();
   });
 })();
+
+// ---------- 教师首页：组折叠 + 报告/汇总弹窗 ----------
+(function () {
+  var backdrop = document.getElementById('modal-backdrop');
+  var modalTitle = document.getElementById('modal-title');
+  var modalSub = document.getElementById('modal-sub');
+  var modalBody = document.getElementById('modal-body');
+  var closeBtn = document.getElementById('modal-close');
+  var lastTrigger = null;
+
+  function closeModal() {
+    if (!backdrop || backdrop.hidden) return;
+    backdrop.hidden = true;
+    document.body.style.overflow = '';
+    if (lastTrigger && lastTrigger.focus) lastTrigger.focus();
+  }
+
+  function openModal(title, sub, html, trigger) {
+    if (!backdrop) return;
+    lastTrigger = trigger || null;
+    modalTitle.textContent = title || '';
+    modalSub.textContent = sub || '';
+    modalBody.innerHTML = html || '';
+    backdrop.hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (closeBtn) closeBtn.focus();
+  }
+
+  if (backdrop) {
+    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+    backdrop.addEventListener('click', function (e) {
+      if (e.target === backdrop) closeModal();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !backdrop.hidden) closeModal();
+    });
+  }
+
+  // 组折叠：点组标题展开/收起组员
+  Array.prototype.forEach.call(document.querySelectorAll('[data-group-toggle]'), function (btn) {
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-group-toggle');
+      var body = document.getElementById('group-body-' + id);
+      if (!body) return;
+      var expanded = btn.getAttribute('aria-expanded') !== 'false';
+      btn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      body.hidden = expanded;
+    });
+  });
+
+  // 查看报告 / 汇总报告：弹出模态框，不替换整张卡片
+  document.addEventListener('click', function (e) {
+    var reportLink = e.target.closest ? e.target.closest('a[data-modal-report]') : null;
+    if (reportLink) {
+      e.preventDefault();
+      var url = reportLink.getAttribute('href');
+      var title = reportLink.getAttribute('data-report-title') || '报告';
+      var sub = reportLink.getAttribute('data-report-sub') || '';
+      fetch(url, { credentials: 'same-origin' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('load failed');
+          return res.text();
+        })
+        .then(function (html) {
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          var cardBody = doc.querySelector('.card-body');
+          openModal(title, sub, cardBody ? cardBody.innerHTML : html, reportLink);
+        })
+        .catch(function () {
+          // 取不到就退回到整页打开，保证功能可用
+          window.location.href = url;
+        });
+      return;
+    }
+    var summary = e.target.closest ? e.target.closest('[data-modal-summary]') : null;
+    if (summary) {
+      var name = summary.getAttribute('data-group-name') || '';
+      openModal(name + ' · 汇总报告', '', '', summary);
+    }
+  });
+})();

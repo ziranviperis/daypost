@@ -12,6 +12,17 @@ import (
 	"daypost/internal/webui"
 )
 
+// teacherDayCell 是教师首页左侧日历里的一天。
+type teacherDayCell struct {
+	Day      int
+	URL      string
+	Dot      string // "" 没人提交 | "all" 全员提交（绿）| "partial" 有学生未交（黄）
+	Selected bool
+	Today    bool
+	Future   bool
+	Empty    bool
+}
+
 // memberRow 是组里的一个成员（组管理页与教师首页共用）。
 type memberRow struct {
 	UserID      int64
@@ -31,10 +42,19 @@ type groupBoard struct {
 	Total     int
 }
 
+func parseMonth(s string) (int, time.Month, bool) {
+	t, err := time.Parse("2006-01", s)
+	if err != nil {
+		return 0, 0, false
+	}
+	return t.Year(), t.Month(), true
+}
+
 // fillTeacherBoard 组装教师/管理员首页：按组看某一天谁交了、谁没交。
 // 选中日期默认今天，可以通过 ?d= 切换（不能超过今天）。
 func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.User, todayTime time.Time) error {
 	data.TeacherMode = true
+	data.WrapClass = " wrap--board"
 	loc := todayTime.Location()
 	today := todayTime.Format(domain.DateLayout)
 
@@ -57,6 +77,7 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 	if err != nil {
 		return err
 	}
+	allMembers := map[int64]bool{}
 	for _, g := range groups {
 		members, err := d.Store.GroupMembers(r.Context(), g.ID)
 		if err != nil {
@@ -65,6 +86,7 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 		ids := make([]int64, 0, len(members))
 		for _, m := range members {
 			ids = append(ids, m.ID)
+			allMembers[m.ID] = true
 		}
 		submitted, err := d.Store.SubmittedUserIDs(r.Context(), date, ids)
 		if err != nil {
@@ -87,6 +109,66 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 		}
 		data.Groups = append(data.Groups, board)
 	}
+
+	// 左侧日历：显示哪个看 ?m=，默认显示选中日期所在月
+	year, month := dt.Year(), dt.Month()
+	if mParam := r.URL.Query().Get("m"); mParam != "" {
+		if y, m, ok := parseMonth(mParam); ok {
+			year, month = y, m
+		}
+	}
+	first := time.Date(year, month, 1, 0, 0, 0, 0, loc)
+	last := first.AddDate(0, 1, -1)
+
+	allIDs := make([]int64, 0, len(allMembers))
+	for id := range allMembers {
+		allIDs = append(allIDs, id)
+	}
+	counts, err := d.Store.SubmittedCountsByDate(r.Context(),
+		first.Format(domain.DateLayout), last.Format(domain.DateLayout), allIDs)
+	if err != nil {
+		return err
+	}
+	total := len(allIDs)
+
+	monthParam := fmt.Sprintf("%04d-%02d", year, int(month))
+	cells := make([]teacherDayCell, 0, 42)
+	lead := (int(first.Weekday()) + 6) % 7 // 周一为一周第一天
+	for i := 0; i < lead; i++ {
+		cells = append(cells, teacherDayCell{Empty: true})
+	}
+	for day := 1; day <= last.Day(); day++ {
+		cur := time.Date(year, month, day, 0, 0, 0, 0, loc)
+		ds := cur.Format(domain.DateLayout)
+		future := ds > today
+		cell := teacherDayCell{
+			Day:      day,
+			Selected: ds == date,
+			Today:    ds == today,
+			Future:   future,
+		}
+		if !future {
+			cell.URL = "/?m=" + monthParam + "&d=" + ds
+			if total > 0 {
+				switch submitted := counts[ds]; {
+				case submitted <= 0:
+					// 没人提交：不显示圆点
+				case submitted >= total:
+					cell.Dot = "all"
+				default:
+					cell.Dot = "partial"
+				}
+			}
+		}
+		cells = append(cells, cell)
+	}
+	for len(cells)%7 != 0 {
+		cells = append(cells, teacherDayCell{Empty: true})
+	}
+	data.CalMonthTitle = fmt.Sprintf("%d 年 %d 月", year, int(month))
+	data.CalPrevURL = "/?m=" + first.AddDate(0, -1, 0).Format("2006-01") + "&d=" + date
+	data.CalNextURL = "/?m=" + first.AddDate(0, 1, 0).Format("2006-01") + "&d=" + date
+	data.CalCells = cells
 	return nil
 }
 
