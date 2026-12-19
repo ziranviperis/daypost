@@ -1,0 +1,81 @@
+{{define "content"}}
+{{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+<section class="card">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </div>
+    <h1 class="card-title">组管理</h1>
+  </header>
+  <div class="card-body">
+    {{if .CanCreate}}
+    <form method="post" action="/groups" class="inline-form">
+      <input class="input" name="name" placeholder="输入新组名称" maxlength="50" required>
+      <button class="btn-primary" type="submit">新建组</button>
+    </form>
+    {{else}}
+    <p class="muted">添加或移出成员，成员变动立即生效。</p>
+    {{end}}
+  </div>
+</section>
+
+{{range .Groups}}
+{{$g := .}}
+<section class="card group-card">
+  <header class="card-head">
+    <h1 class="card-title">{{.Name}}</h1>
+    <span class="card-date">{{len .Members}} 名成员</span>
+  </header>
+  <div class="card-body">
+    <div class="group-label">成员</div>
+    {{if .Members}}
+    <ul class="member-list">
+      {{range .Members}}
+      <li class="member-row">
+        <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+        <span class="member-name">{{.DisplayName}}</span>
+        <span class="member-username">{{.Username}}</span>
+        <form method="post" action="/groups/{{$g.ID}}/members/{{.UserID}}/remove" class="inline-form">
+          <button class="link-btn" type="submit">移出</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">组里还没有成员</p>
+    {{end}}
+    <form method="post" action="/groups/{{.ID}}/members" class="inline-form add-form">
+      <input class="input" name="username" placeholder="输入学生账号" required>
+      <button class="btn-ghost" type="submit">添加成员</button>
+    </form>
+
+    <div class="group-label">教师</div>
+    {{if .Teachers}}
+    <ul class="member-list">
+      {{range .Teachers}}
+      <li class="member-row">
+        <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+        <span class="member-name">{{.DisplayName}}</span>
+        <span class="member-username">{{.Username}}</span>
+        {{if $.CanCreate}}
+        <form method="post" action="/groups/{{$g.ID}}/teachers/{{.UserID}}/remove" class="inline-form">
+          <button class="link-btn" type="submit">撤销</button>
+        </form>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">还没有分配教师</p>
+    {{end}}
+    {{if $.CanCreate}}
+    <form method="post" action="/groups/{{.ID}}/teachers" class="inline-form add-form">
+      <input class="input" name="username" placeholder="输入教师账号" required>
+      <button class="btn-ghost" type="submit">设为组教师</button>
+    </form>
+    {{end}}
+  </div>
+</section>
+{{else}}
+{{end}}
+{{end}}

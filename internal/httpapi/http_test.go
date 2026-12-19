@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -398,6 +399,167 @@ func TestLoginRateLimited(t *testing.T) {
 	})
 	if response.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("连续失败 5 次后应被限速 429，实际 %d: %s", response.StatusCode, body)
+	}
+}
+
+func (h *harness) createGroup(t *testing.T, name string) int64 {
+	t.Helper()
+	rootID, err := h.store.RootOrgUnitID(context.Background())
+	if err != nil {
+		t.Fatalf("读取组织失败: %v", err)
+	}
+	id, err := h.store.CreateGroup(context.Background(), rootID, name)
+	if err != nil {
+		t.Fatalf("创建组失败: %v", err)
+	}
+	return id
+}
+
+func TestTeacherGroupBoardAndReportView(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	groupID := h.createGroup(t, "A 组")
+	student, err := h.store.FindUserByUsername(ctx, "stu1")
+	if err != nil || student == nil {
+		t.Fatalf("读取学生失败: %v", err)
+	}
+	if err := h.store.AddGroupMember(ctx, groupID, student.ID); err != nil {
+		t.Fatalf("添加组成员失败: %v", err)
+	}
+
+	teacherClient := h.client(t)
+	h.login(t, teacherClient, "teacher1")
+	_, home := h.get(t, teacherClient, "/")
+	for _, want := range []string{"组提交情况", "A 组", "stu1", "未提交"} {
+		if !strings.Contains(home, want) {
+			t.Errorf("教师首页应包含 %q", want)
+		}
+	}
+
+	studentClient := h.client(t)
+	h.login(t, studentClient, "stu1")
+	response, _ := h.postForm(t, studentClient, "/report/2026-12-08", validForm())
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("学生提交应成功，实际 %d", response.StatusCode)
+	}
+
+	_, home = h.get(t, teacherClient, "/")
+	if !strings.Contains(home, "已提交") || !strings.Contains(home, "查看报告") {
+		t.Error("学生提交后教师首页应显示已提交与查看入口")
+	}
+
+	response, body := h.get(t, teacherClient, fmt.Sprintf("/reports/%d/2026-12-08", student.ID))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("教师查看学生报告应返回 200，实际 %d", response.StatusCode)
+	}
+	if !strings.Contains(body, "复习爬虫 3") {
+		t.Error("只读报告页应包含学生提交的内容")
+	}
+
+	// 另一个学生（无 view.group 权限）不能查看别人的报告
+	hasher := auth.NewHasher()
+	otherHash, err := hasher.Hash(testPassword)
+	if err != nil {
+		t.Fatalf("计算口令哈希失败: %v", err)
+	}
+	if _, err := h.store.CreateUser(ctx, store.CreateUserParams{
+		Username:     "stu2",
+		DisplayName:  "stu2",
+		PasswordHash: otherHash,
+		PasswordAlgo: auth.Algorithm,
+		RoleCode:     domain.RoleStudent,
+	}); err != nil {
+		t.Fatalf("创建另一个学生失败: %v", err)
+	}
+	otherClient := h.client(t)
+	h.login(t, otherClient, "stu2")
+	response, _ = h.get(t, otherClient, fmt.Sprintf("/reports/%d/2026-12-08", student.ID))
+	if response.StatusCode != http.StatusForbidden {
+		t.Errorf("学生查看他人报告应 403，实际 %d", response.StatusCode)
+	}
+}
+
+func TestTeacherCanAddAndRemoveGroupMembers(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	groupID := h.createGroup(t, "A 组")
+
+	teacherClient := h.client(t)
+	h.login(t, teacherClient, "teacher1")
+
+	response, _ := h.postForm(t, teacherClient, fmt.Sprintf("/groups/%d/members", groupID), url.Values{
+		"username": {"stu1"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("添加成员应成功，实际 %d", response.StatusCode)
+	}
+	members, err := h.store.GroupMembers(ctx, groupID)
+	if err != nil {
+		t.Fatalf("读取组成员失败: %v", err)
+	}
+	if len(members) != 1 || members[0].Username != "stu1" {
+		t.Fatalf("组成员应为 stu1，实际 %+v", members)
+	}
+
+	student, _ := h.store.FindUserByUsername(ctx, "stu1")
+	response, _ = h.postForm(t, teacherClient, fmt.Sprintf("/groups/%d/members/%d/remove", groupID, student.ID), url.Values{})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("移除成员应成功，实际 %d", response.StatusCode)
+	}
+	members, _ = h.store.GroupMembers(ctx, groupID)
+	if len(members) != 0 {
+		t.Errorf("移除后组内不应还有成员，实际 %+v", members)
+	}
+
+	// 普通学生没有组管理权限
+	studentClient := h.client(t)
+	h.login(t, studentClient, "stu1")
+	response, _ = h.get(t, studentClient, "/groups")
+	if response.StatusCode != http.StatusForbidden {
+		t.Errorf("学生访问组管理应 403，实际 %d", response.StatusCode)
+	}
+}
+
+func TestChangePasswordAndSwitchAccount(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	// 改密码后原会话失效，用新密码重新登录
+	response, _ := h.postForm(t, client, "/settings/password", url.Values{
+		"current": {testPassword},
+		"new":     {"new-password-456"},
+		"confirm": {"new-password-456"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("改密码应跳转，实际 %d", response.StatusCode)
+	}
+	response, _ = h.get(t, client, "/")
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("改密码后旧会话应失效，实际 %d", response.StatusCode)
+	}
+
+	client2 := h.client(t)
+	response, _ = h.postForm(t, client2, "/login", url.Values{
+		"username": {"stu1"},
+		"password": {"new-password-456"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("新密码应能登录，实际 %d", response.StatusCode)
+	}
+
+	// 快捷切换：退出当前账号并跳到带用户名的登录页
+	response, _ = h.postForm(t, client2, "/switch", url.Values{"username": {"teacher1"}})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("切换账号应跳转，实际 %d", response.StatusCode)
+	}
+	if loc := response.Header.Get("Location"); !strings.Contains(loc, "/login?u=teacher1") {
+		t.Errorf("切换后应跳到预填用户名的登录页，实际 %q", loc)
+	}
+	_, loginPage := h.get(t, h.client(t), "/login?u=teacher1")
+	if !strings.Contains(loginPage, `value="teacher1"`) {
+		t.Error("登录页应预填切换后的用户名")
 	}
 }
 

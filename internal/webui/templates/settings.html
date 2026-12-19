@@ -1,0 +1,38 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"/></svg>
+    </div>
+    <h1 class="card-title">设置</h1>
+  </header>
+  <div class="card-body">
+    {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+    <div class="settings-info">
+      <div class="settings-row"><span class="settings-key">账号</span><span class="settings-val">{{.User.Username}}</span></div>
+      <div class="settings-row"><span class="settings-key">显示名</span><span class="settings-val">{{.User.DisplayName}}</span></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <h2 class="settings-title">修改密码</h2>
+    <form method="post" action="/settings/password" class="auth-form settings-form" autocomplete="off">
+      <div class="auth-row">
+        <label for="current">当前密码</label>
+        <input class="input" id="current" name="current" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="auth-row">
+        <label for="new">新密码</label>
+        <input class="input" id="new" name="new" type="password" autocomplete="new-password" required>
+      </div>
+      <div class="auth-row">
+        <label for="confirm">确认新密码</label>
+        <input class="input" id="confirm" name="confirm" type="password" autocomplete="new-password" required>
+      </div>
+      <div class="card-foot">
+        <button class="btn-primary" type="submit">保存新密码</button>
+      </div>
+    </form>
+  </div>
+</section>
+{{end}}

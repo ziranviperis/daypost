@@ -22,16 +22,37 @@
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.2 12 3l9 7.2V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.8z"/></svg>
       首页
     </a>
+    {{if .CanManageGroups}}
+    <a class="nav-item{{if eq .Active "groups"}} is-active{{end}}" href="/groups">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      组管理
+    </a>
+    {{end}}
   </nav>
   {{if .Debug}}<form method="post" action="/debug/reset" class="debug-form">
     <span class="debug-badge">DEBUG</span>
     <button class="debug-link" type="submit">重置演示数据</button>
   </form>{{end}}
-  <div class="topbar-right">
-    <span class="username">{{.User.Username}}</span>
-    <span class="avatar" aria-hidden="true">{{.Avatar}}</span>
-    <form method="post" action="/logout" class="logout-form">
-      <button class="logout-btn" type="submit">退出</button>
-    </form>
+  <div class="user-menu" id="user-menu">
+    <button class="avatar-btn" type="button" id="user-menu-btn" aria-haspopup="true" aria-expanded="false"
+            aria-label="账号菜单" data-username="{{.User.Username}}" data-name="{{.User.DisplayName}}">
+      <span class="avatar" aria-hidden="true">{{.Avatar}}</span>
+    </button>
+    <div class="user-menu-panel" id="user-menu-panel" hidden>
+      <div class="um-head">
+        <span class="avatar um-avatar" aria-hidden="true">{{.Avatar}}</span>
+        <div class="um-who">
+          <div class="um-name">{{.User.DisplayName}}</div>
+          <div class="um-username">{{.User.Username}}</div>
+        </div>
+      </div>
+      <div class="um-divider"></div>
+      <button class="um-item" type="button" id="um-recent-toggle">账号快捷切换</button>
+      <div class="um-recent" id="um-recent" hidden></div>
+      <a class="um-item" href="/settings">设置</a>
+      <form method="post" action="/logout" class="um-form">
+        <button class="um-item" type="submit">退出登录</button>
+      </form>
+    </div>
   </div>
 </header>{{end}}

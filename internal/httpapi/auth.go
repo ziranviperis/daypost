@@ -85,6 +85,7 @@ func (d Deps) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	}
 	d.renderPage(w, http.StatusOK, "login", loginPageData{
 		baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
+		Username: r.URL.Query().Get("u"),
 	})
 }
 

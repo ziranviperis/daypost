@@ -80,6 +80,16 @@ type homeData struct {
 	HeatMonths     []string // 与列一一对应；空字符串表示这一列不标月份
 	MonthSubmitted int
 	MonthTotal     int
+
+	// 教师/管理员首页：按组看某一天的提交情况
+	TeacherMode    bool
+	BoardDate      string
+	BoardDateLabel string
+	BoardPrevURL   string
+	BoardNextURL   string
+	BoardTodayURL  string
+	Groups         []groupBoard
+	CanCreateGroup bool
 }
 
 // 热力图列数：填满卡片宽度并右侧留出一列空余。
@@ -114,11 +124,11 @@ func (d Deps) handleHome(w http.ResponseWriter, r *http.Request, user *domain.Us
 	}
 
 	data := homeData{
-		baseData:       d.base(user, "首页", "home"),
-		ShowStatusCard: user.IsStudent(),
+		baseData: d.base(user, "首页", "home"),
 	}
 
-	if data.ShowStatusCard {
+	if user.IsStudent() {
+		data.ShowStatusCard = true
 		submitted, err := d.fillHeatmap(r, &data, user, todayTime, selected)
 		if err != nil {
 			d.Logger.Error("组装热力图失败", "user_id", user.ID, "error", err)
@@ -127,6 +137,12 @@ func (d Deps) handleHome(w http.ResponseWriter, r *http.Request, user *domain.Us
 		}
 		if err := d.fillStatus(r, &data, user, today, selected, submitted); err != nil {
 			d.Logger.Error("组装首页状态失败", "user_id", user.ID, "error", err)
+			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+			return
+		}
+	} else if user.HasPermission(domain.PermReportViewGroup) {
+		if err := d.fillTeacherBoard(r, &data, user, todayTime); err != nil {
+			d.Logger.Error("组装教师首页失败", "user_id", user.ID, "error", err)
 			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 			return
 		}

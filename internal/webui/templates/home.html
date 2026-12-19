@@ -53,6 +53,46 @@
     </div>
   </div>
 </section>
+{{else if .TeacherMode}}
+<section class="card">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </div>
+    <h1 class="card-title">组提交情况</h1>
+    <div class="date-nav">
+      <a class="date-nav-btn" href="{{.BoardPrevURL}}" aria-label="前一天">‹</a>
+      <span class="date-nav-label">{{.BoardDateLabel}}</span>
+      {{if .BoardNextURL}}<a class="date-nav-btn" href="{{.BoardNextURL}}" aria-label="后一天">›</a>{{else}}<span class="date-nav-btn is-disabled">›</span>{{end}}
+    </div>
+  </header>
+  <div class="card-body">
+    {{range .Groups}}
+    <div class="group-board">
+      <div class="group-board-head">
+        <span class="group-name">{{.Name}}</span>
+        <span class="group-count">{{.Submitted}} / {{.Total}} 已提交</span>
+      </div>
+      {{if .Members}}
+      <ul class="member-list">
+        {{range .Members}}
+        <li class="member-row">
+          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+          <span class="member-name">{{.DisplayName}}</span>
+          <span class="member-username">{{.Username}}</span>
+          {{if .Submitted}}<a class="btn-ghost btn-sm" href="{{.ReportURL}}">查看报告</a>{{else}}<span class="status-pill">未提交</span>{{end}}
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="muted">组里还没有成员</p>
+      {{end}}
+    </div>
+    {{else}}
+    <p class="muted">还没有分配给你的组{{if .CanCreateGroup}}，去「组管理」创建{{end}}。</p>
+    {{end}}
+  </div>
+</section>
 {{else}}
 <section class="card">
   <div class="card-body">

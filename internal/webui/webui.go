@@ -19,7 +19,7 @@ type Bundle struct {
 }
 
 // 每个页面模板文件定义 "content"，由 layout.html 的 "layout" 包起来。
-var pageNames = []string{"login", "home", "report", "error"}
+var pageNames = []string{"login", "home", "report", "error", "groups", "settings", "reportview"}
 
 // New 加载嵌入的模板与静态资源。
 func New() (*Bundle, error) {

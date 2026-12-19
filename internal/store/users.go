@@ -105,6 +105,8 @@ type CreateUserParams struct {
 	PasswordAlgo string
 	RoleCode     string
 	OrgUnitID    *int64
+	// RoleGroupID 非空时角色只在该组内生效（教师分组），为空表示全局角色。
+	RoleGroupID *int64
 }
 
 // CreateUser 插入用户并授予角色（全局范围），返回主键。
@@ -130,8 +132,8 @@ func (s *Store) CreateUser(ctx context.Context, p CreateUserParams) (int64, erro
 		return 0, fmt.Errorf("创建用户失败: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, NULL)`,
-		id, p.RoleCode); err != nil {
+		`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, ?)`,
+		id, p.RoleCode, p.RoleGroupID); err != nil {
 		return 0, fmt.Errorf("授予角色失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

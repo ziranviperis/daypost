@@ -1,0 +1,216 @@
+package httpapi
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+
+	"daypost/internal/domain"
+	"daypost/internal/webui"
+)
+
+type groupBlock struct {
+	ID       int64
+	Name     string
+	Members  []memberRow
+	Teachers []memberRow
+}
+
+type groupPageData struct {
+	baseData
+	Groups    []groupBlock
+	CanCreate bool
+	Error     string
+}
+
+func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupBlock, error) {
+	groups, err := d.Store.GroupsForUser(r.Context(), user)
+	if err != nil {
+		return nil, err
+	}
+	blocks := make([]groupBlock, 0, len(groups))
+	for _, g := range groups {
+		block := groupBlock{ID: g.ID, Name: g.Name}
+		members, err := d.Store.GroupMembers(r.Context(), g.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range members {
+			block.Members = append(block.Members, memberRow{
+				UserID: m.ID, Username: m.Username, DisplayName: m.DisplayName,
+				Avatar: webui.AvatarSVG(m.Username),
+			})
+		}
+		teachers, err := d.Store.GroupTeachers(r.Context(), g.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range teachers {
+			block.Teachers = append(block.Teachers, memberRow{
+				UserID: t.ID, Username: t.Username, DisplayName: t.DisplayName,
+				Avatar: webui.AvatarSVG(t.Username),
+			})
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks, nil
+}
+
+func (d Deps) renderGroups(w http.ResponseWriter, r *http.Request, user *domain.User, errMsg string, status int) {
+	blocks, err := d.buildGroupsData(r, user)
+	if err != nil {
+		d.Logger.Error("读取组数据失败", "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	data := groupPageData{
+		baseData:  d.base(user, "组管理", "groups"),
+		Groups:    blocks,
+		CanCreate: user.HasPermission(domain.PermAdminUsers),
+		Error:     errMsg,
+	}
+	d.renderPage(w, status, "groups", data)
+}
+
+func (d Deps) handleGroupsPage(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.HasPermission(domain.PermReportViewGroup) {
+		d.renderErrorPage(w, http.StatusForbidden, "没有权限访问组管理")
+		return
+	}
+	d.renderGroups(w, r, user, "", http.StatusOK)
+}
+
+func (d Deps) handleGroupCreate(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.HasPermission(domain.PermAdminUsers) {
+		d.renderErrorPage(w, http.StatusForbidden, "没有权限创建组")
+		return
+	}
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" {
+		d.renderGroups(w, r, user, "组名不能为空", http.StatusBadRequest)
+		return
+	}
+	rootID, err := d.Store.RootOrgUnitID(r.Context())
+	if err != nil {
+		d.Logger.Error("读取组织失败", "error", err)
+		d.renderGroups(w, r, user, "读取组织失败", http.StatusInternalServerError)
+		return
+	}
+	if _, err := d.Store.CreateGroup(r.Context(), rootID, name); err != nil {
+		d.Logger.Warn("创建组失败", "name", name, "error", err)
+		d.renderGroups(w, r, user, "创建失败（组名可能已存在）", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/groups", http.StatusSeeOther)
+}
+
+func (d Deps) handleGroupAddMember(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	groupID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || groupID <= 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	group, err := d.Store.GroupByID(r.Context(), groupID)
+	if err != nil {
+		d.Logger.Error("读取组失败", "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	if group == nil {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	if !d.canManageGroup(user, groupID) {
+		d.renderErrorPage(w, http.StatusForbidden, "没有权限管理这个组")
+		return
+	}
+
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	if username == "" {
+		d.renderGroups(w, r, user, "请输入要添加的账号", http.StatusBadRequest)
+		return
+	}
+	target, err := d.Store.FindUserByUsername(r.Context(), username)
+	if err != nil {
+		d.Logger.Error("读取用户失败", "username", username, "error", err)
+		d.renderGroups(w, r, user, "读取账号失败", http.StatusInternalServerError)
+		return
+	}
+	if target == nil {
+		d.renderGroups(w, r, user, "找不到账号「"+username+"」", http.StatusBadRequest)
+		return
+	}
+	if err := d.Store.AddGroupMember(r.Context(), groupID, target.ID); err != nil {
+		d.Logger.Error("添加组成员失败", "error", err)
+		d.renderGroups(w, r, user, "添加成员失败", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/groups", http.StatusSeeOther)
+}
+
+func (d Deps) handleGroupRemoveMember(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	groupID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	uid, err2 := strconv.ParseInt(r.PathValue("uid"), 10, 64)
+	if err != nil || err2 != nil || groupID <= 0 || uid <= 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	if !d.canManageGroup(user, groupID) {
+		d.renderErrorPage(w, http.StatusForbidden, "没有权限管理这个组")
+		return
+	}
+	if err := d.Store.RemoveGroupMember(r.Context(), groupID, uid); err != nil {
+		d.Logger.Error("移除组成员失败", "error", err)
+		d.renderGroups(w, r, user, "移除成员失败", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/groups", http.StatusSeeOther)
+}
+
+func (d Deps) handleGroupAddTeacher(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.HasPermission(domain.PermAdminUsers) {
+		d.renderErrorPage(w, http.StatusForbidden, "只有管理员可以分配教师")
+		return
+	}
+	groupID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || groupID <= 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	username := strings.TrimSpace(r.PostFormValue("username"))
+	target, err := d.Store.FindUserByUsername(r.Context(), username)
+	if err != nil {
+		d.Logger.Error("读取用户失败", "username", username, "error", err)
+		d.renderGroups(w, r, user, "读取账号失败", http.StatusInternalServerError)
+		return
+	}
+	if target == nil {
+		d.renderGroups(w, r, user, "找不到账号「"+username+"」", http.StatusBadRequest)
+		return
+	}
+	if err := d.Store.AddGroupTeacher(r.Context(), groupID, target.ID); err != nil {
+		d.Logger.Error("分配组教师失败", "error", err)
+		d.renderGroups(w, r, user, "分配教师失败", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/groups", http.StatusSeeOther)
+}
+
+func (d Deps) handleGroupRemoveTeacher(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.HasPermission(domain.PermAdminUsers) {
+		d.renderErrorPage(w, http.StatusForbidden, "只有管理员可以分配教师")
+		return
+	}
+	groupID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	uid, err2 := strconv.ParseInt(r.PathValue("uid"), 10, 64)
+	if err != nil || err2 != nil || groupID <= 0 || uid <= 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	if err := d.Store.RemoveGroupTeacher(r.Context(), groupID, uid); err != nil {
+		d.Logger.Error("撤销组教师失败", "error", err)
+		d.renderGroups(w, r, user, "撤销教师失败", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/groups", http.StatusSeeOther)
+}

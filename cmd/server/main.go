@@ -230,7 +230,7 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 		orgUnit = &orgUnitID
 	}
 
-	create := func(username, password, displayName, role string) error {
+	create := func(username, password, displayName, role string, org *int64, roleGroup *int64) error {
 		hash, err := hasher.Hash(password)
 		if err != nil {
 			return err
@@ -241,7 +241,8 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 			PasswordHash: hash,
 			PasswordAlgo: auth.Algorithm,
 			RoleCode:     role,
-			OrgUnitID:    orgUnit,
+			OrgUnitID:    org,
+			RoleGroupID:  roleGroup,
 		})
 		if err != nil {
 			return err
@@ -251,27 +252,42 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 	}
 
 	if cfg.Debug {
+		// 调试数据：两个组 + 几个学生 + 一个只管理 A 组的教师 + 管理员
+		groupA, err := st.CreateGroup(ctx, orgUnitID, "A 组")
+		if err != nil {
+			return err
+		}
+		groupB, err := st.CreateGroup(ctx, orgUnitID, "B 组")
+		if err != nil {
+			return err
+		}
+
 		demos := []struct {
 			username, password, displayName, role string
+			org                                   *int64
+			roleGroup                             *int64
 		}{
-			{"stu1", "stu1", "学生 stu1", domain.RoleStudent},
-			{"teacher1", "teacher1", "教师 teacher1", domain.RoleTeacher},
-			{"admin", "admin", "管理员", domain.RoleAdmin},
+			{"stu1", "stu1", "学生 stu1", domain.RoleStudent, &groupA, nil},
+			{"stu2", "stu2", "学生 stu2", domain.RoleStudent, &groupA, nil},
+			{"stu3", "stu3", "学生 stu3", domain.RoleStudent, &groupA, nil},
+			{"stu4", "stu4", "学生 stu4", domain.RoleStudent, &groupB, nil},
+			{"teacher1", "teacher1", "教师 teacher1", domain.RoleTeacher, orgUnit, &groupA},
+			{"admin", "admin", "管理员", domain.RoleAdmin, orgUnit, nil},
 		}
 		for _, demo := range demos {
-			if err := create(demo.username, demo.password, demo.displayName, demo.role); err != nil {
+			if err := create(demo.username, demo.password, demo.displayName, demo.role, demo.org, demo.roleGroup); err != nil {
 				return err
 			}
 		}
 		logger.Info("debug 模式已创建演示账号（口令与账号相同）",
-			"student", "stu1/stu1", "teacher", "teacher1/teacher1", "admin", "admin/admin")
+			"students", "stu1..stu4", "teacher", "teacher1/teacher1（A 组）", "admin", "admin/admin")
 		return nil
 	}
 
 	if strings.TrimSpace(cfg.AdminPassword) == "" {
 		return fmt.Errorf("首次启动需要设置 DAYPOST_ADMIN_PASSWORD 以创建初始管理员账号")
 	}
-	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin)
+	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin, orgUnit, nil)
 }
 
 // janitor 定期清理过期会话与孤儿附件。

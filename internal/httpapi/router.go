@@ -56,6 +56,20 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("POST /report/{date}", d.page(d.handleSubmit))
 	mux.HandleFunc("POST /draft", d.api(d.handleSaveDraft))
 
+	// 教师/管理员：组与报告查看
+	mux.HandleFunc("GET /groups", d.page(d.handleGroupsPage))
+	mux.HandleFunc("POST /groups", d.page(d.handleGroupCreate))
+	mux.HandleFunc("POST /groups/{id}/members", d.page(d.handleGroupAddMember))
+	mux.HandleFunc("POST /groups/{id}/members/{uid}/remove", d.page(d.handleGroupRemoveMember))
+	mux.HandleFunc("POST /groups/{id}/teachers", d.page(d.handleGroupAddTeacher))
+	mux.HandleFunc("POST /groups/{id}/teachers/{uid}/remove", d.page(d.handleGroupRemoveTeacher))
+	mux.HandleFunc("GET /reports/{id}/{date}", d.page(d.handleViewUserReport))
+
+	// 账号：设置、快捷切换
+	mux.HandleFunc("GET /settings", d.page(d.handleSettingsPage))
+	mux.HandleFunc("POST /settings/password", d.page(d.handleChangePassword))
+	mux.HandleFunc("POST /switch", d.page(d.handleSwitchAccount))
+
 	// 图片上传与访问
 	mux.HandleFunc("POST /upload", d.api(d.handleUpload))
 	mux.HandleFunc("GET /a/{id}", d.page(d.handleAttachment))
