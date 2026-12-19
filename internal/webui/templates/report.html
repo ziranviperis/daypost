@@ -1,0 +1,32 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V3.2A1.2 1.2 0 0 1 10.2 2h3.6A1.2 1.2 0 0 1 15 3.2V4"/><path d="M9 10h6M9 14h6M9 18h3"/></svg>
+    </div>
+    <div>
+      <h1 class="card-title">{{.Heading}}</h1>
+      <p class="card-sub">{{.Subtitle}}</p>
+    </div>
+    <span class="card-date">{{.DateLabel}}</span>
+  </header>
+  <div class="card-body">
+    {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+    <form id="report-form" method="post" action="/report/{{.Date}}" autocomplete="off">
+      {{range .Fields}}
+      <div class="row">
+        <label for="field-{{.Key}}">{{.Label}}{{if .Required}}<span class="req" aria-hidden="true">*</span>{{end}}</label>
+        <div class="editor" data-field="{{.Key}}">
+          <div class="editor-body{{if .Tall}} tall{{end}}" id="field-{{.Key}}" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="{{.Placeholder}}">{{.HTML}}</div>
+          <textarea class="editor-value" name="blocks.{{.Key}}" hidden>{{.Raw}}</textarea>
+        </div>
+      </div>
+      {{end}}
+      <div class="card-foot">
+        <a class="btn-ghost" href="/">返回首页</a>
+        <button class="btn-primary" type="submit">提交报告</button>
+      </div>
+    </form>
+  </div>
+</section>
+{{end}}

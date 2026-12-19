@@ -18,104 +18,125 @@ import (
 	"daypost/internal/webui"
 )
 
-// requestedWithHeader 是前端在写请求上必须携带的头部值，配合 SameSite Cookie 抵御 CSRF。
-const requestedWithHeader = "daypost"
-
 // Deps 是路由所需的依赖。
 type Deps struct {
 	Store        *store.Store
 	Sessions     *auth.Manager
 	Passwords    *auth.Hasher
 	Reports      *report.Service
+	Attachments  *report.AttachmentService
 	Web          *webui.Bundle
 	Clock        clock.Clock
 	Logger       *slog.Logger
 	Version      string
+	Debug        bool
 	SecureCookie bool
+	// Scores 是 agent 评审的接入点，目前为 nil；接入后热力图按分数分档。
+	Scores ScoreFunc
 }
 
 // NewRouter 组装全部路由。
 func NewRouter(d Deps) http.Handler {
 	mux := http.NewServeMux()
 
-	// 公开接口
-	mux.HandleFunc("GET /api/v1/healthz", d.handleHealth)
-	mux.HandleFunc("GET /api/v1/meta/ui-strings", d.handleUIStrings)
-	mux.HandleFunc("POST /api/v1/auth/login", d.handleLogin)
+	// 公开
+	mux.HandleFunc("GET /healthz", d.handleHealth)
+	mux.HandleFunc("GET /login", d.handleLoginPage)
+	mux.HandleFunc("POST /login", d.handleLoginPost)
+	mux.HandleFunc("POST /logout", d.page(d.handleLogout))
 
-	// 需要登录
-	mux.HandleFunc("GET /api/v1/auth/me", d.authed(d.handleMe))
-	mux.HandleFunc("POST /api/v1/auth/logout", d.authed(d.handleLogout))
-	mux.HandleFunc("GET /api/v1/meta/report-fields", d.authed(d.handleReportFields))
-	mux.HandleFunc("GET /api/v1/reports/today", d.authed(d.handleTodayReport))
-	mux.HandleFunc("GET /api/v1/reports/{date}", d.authed(d.handleReportByDate))
-	mux.HandleFunc("POST /api/v1/reports/{date}/submit", d.authed(d.handleSubmitReport))
+	// 页面
+	mux.HandleFunc("GET /{$}", d.page(d.handleHome))
+	mux.HandleFunc("GET /report", d.page(d.handleReportToday))
+	mux.HandleFunc("GET /report/{date}", d.page(d.handleReportPage))
+	mux.HandleFunc("POST /report/{date}", d.page(d.handleSubmit))
 
-	// 其余 /api/v1/* 一律 404 JSON，避免落到首页
-	mux.HandleFunc("/api/v1/", d.handleAPINotFound)
+	// 图片上传与访问
+	mux.HandleFunc("POST /upload", d.api(d.handleUpload))
+	mux.HandleFunc("GET /a/{id}", d.page(d.handleAttachment))
+
+	// debug 重置
+	if d.Debug {
+		mux.HandleFunc("POST /debug/reset", d.page(d.handleDebugReset))
+	}
 
 	// 静态资源
-	mux.Handle("GET /assets/", staticCache(http.FileServerFS(d.Web.Assets())))
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", staticCache(http.FileServerFS(d.Web.Assets()))))
 
-	// 浏览器会自动请求 favicon，直接回 204，避免拿到首页 HTML
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
+	// 其余路径
+	mux.HandleFunc("/", d.handleNotFound)
 
-	// 首页（及其余非接口路径回落到首页，交由前端路由处理）
-	mux.HandleFunc("/", d.handleIndex)
-
-	return d.recoverer(d.requestLogger(d.securityHeaders(d.csrfGuard(mux))))
+	return d.recoverer(d.requestLogger(d.securityHeaders(mux)))
 }
 
-// authedHandler 是带登录用户的处理函数。
-type authedHandler func(http.ResponseWriter, *http.Request, *domain.User)
+// pageHandler 是带登录用户的处理函数。
+type pageHandler func(http.ResponseWriter, *http.Request, *domain.User)
 
-// authed 包装需要登录的处理函数。
-func (d Deps) authed(next authedHandler) http.HandlerFunc {
+// page 包装需要登录的页面：未登录跳 /login；非 GET 做来源校验。
+func (d Deps) page(next pageHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, err := d.Sessions.Authenticate(r.Context(), d.sessionToken(r))
+		user, err := d.currentUser(r)
 		if err != nil {
-			d.fail(w, r, err)
+			d.Logger.Error("读取登录态失败", "error", err)
+			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 			return
 		}
 		if user == nil {
-			writeError(w, http.StatusUnauthorized, domain.CodeUnauthorized, nil)
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+			} else {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+			}
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userContextKey{}, user)), user)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+			d.renderErrorPage(w, http.StatusForbidden, "请求来源校验失败，请刷新页面后重试")
+			return
+		}
+		next(w, r, user)
 	}
 }
 
-func (d Deps) sessionToken(r *http.Request) string {
+// api 包装需要登录的 JSON 接口：未登录或缺少自定义头时返回 JSON 错误。
+func (d Deps) api(next pageHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, err := d.currentUser(r)
+		if err != nil {
+			d.Logger.Error("读取登录态失败", "error", err)
+			writeJSONError(w, http.StatusInternalServerError, domain.CodeInternal)
+			return
+		}
+		if user == nil {
+			writeJSONError(w, http.StatusUnauthorized, domain.CodeUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get("X-Requested-With") != "daypost" {
+			writeJSONError(w, http.StatusForbidden, domain.CodeCSRFFailed)
+			return
+		}
+		next(w, r, user)
+	}
+}
+
+func (d Deps) currentUser(r *http.Request) (*domain.User, error) {
 	cookie, err := r.Cookie(auth.CookieName)
 	if err != nil {
-		return ""
+		return nil, nil
 	}
-	return cookie.Value
+	return d.Sessions.Authenticate(r.Context(), cookie.Value)
 }
 
-// csrfGuard 拒绝缺少自定义头或跨源的写请求。
-func (d Deps) csrfGuard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-			next.ServeHTTP(w, r)
-			return
-		}
-		if r.Header.Get("X-Requested-With") != requestedWithHeader {
-			writeError(w, http.StatusForbidden, domain.CodeCSRFFailed, nil)
-			return
-		}
-		if origin := r.Header.Get("Origin"); origin != "" {
-			parsed, err := url.Parse(origin)
-			if err != nil || parsed.Host != r.Host {
-				writeError(w, http.StatusForbidden, domain.CodeCSRFFailed, nil)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
+// sameOrigin 校验请求来源：有 Origin 头时必须与 Host 一致。
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return parsed.Host == r.Host
 }
 
 // securityHeaders 设置基础安全响应头。
@@ -126,7 +147,7 @@ func (d Deps) securityHeaders(next http.Handler) http.Handler {
 		header.Set("X-Frame-Options", "DENY")
 		header.Set("Referrer-Policy", "same-origin")
 		header.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "+
+			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "+
 				"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
@@ -140,7 +161,7 @@ func (d Deps) recoverer(next http.Handler) http.Handler {
 				d.Logger.Error("请求处理发生 panic",
 					"method", r.Method, "path", r.URL.Path,
 					"panic", recovered, "stack", string(debug.Stack()))
-				writeError(w, http.StatusInternalServerError, domain.CodeInternal, nil)
+				writeJSONError(w, http.StatusInternalServerError, domain.CodeInternal)
 			}
 		}()
 		next.ServeHTTP(w, r)
@@ -162,7 +183,6 @@ func (d Deps) requestLogger(next http.Handler) http.Handler {
 	})
 }
 
-// statusRecorder 记录响应状态码。
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -171,10 +191,6 @@ type statusRecorder struct {
 func (s *statusRecorder) WriteHeader(status int) {
 	s.status = status
 	s.ResponseWriter.WriteHeader(status)
-}
-
-func (s *statusRecorder) Write(body []byte) (int, error) {
-	return s.ResponseWriter.Write(body)
 }
 
 func (d Deps) setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
@@ -224,3 +240,10 @@ func staticCache(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// withUser 把用户放进上下文，供审计辅助函数使用。
+func withUser(r *http.Request, user *domain.User) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), userContextKey{}, user))
+}
+
+type userContextKey struct{}

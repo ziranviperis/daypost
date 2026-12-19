@@ -57,33 +57,75 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestGroupLevelIsReservedButEmpty(t *testing.T) {
+func TestSeedRolesAndPermissions(t *testing.T) {
 	ctx := context.Background()
 	db := openTempDB(t)
-
 	if err := storage.Migrate(ctx, db); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 
-	// 表结构允许 group 层级
-	var groups int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM org_units WHERE kind = 'group'`).Scan(&groups); err != nil {
-		t.Fatalf("统计 group 失败: %v", err)
-	}
-	if groups != 0 {
-		t.Errorf("v1 不应存在任何 group 记录，实际 %d 条", groups)
-	}
-
-	// kind 约束确实接受 group，说明预留生效而非遗漏
-	if _, err := db.Exec(`INSERT INTO org_units (parent_id, kind, name, created_at) VALUES (1, 'group', '预留组', '2026-12-07T00:00:00Z')`); err != nil {
-		t.Fatalf("应允许插入 group 类型: %v", err)
-	}
-
-	// users / reports 上预留的 group_id 列必须存在且默认 NULL
-	for _, table := range []string{"users", "reports"} {
-		if _, err := db.Exec(`SELECT group_id FROM ` + table + ` LIMIT 1`); err != nil {
-			t.Errorf("%s.group_id 预留列不存在: %v", table, err)
+	for _, role := range []string{"student", "teacher", "admin"} {
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM roles WHERE code = ?`, role).Scan(&count); err != nil {
+			t.Fatalf("查询角色失败: %v", err)
 		}
+		if count != 1 {
+			t.Errorf("缺少角色 %q", role)
+		}
+	}
+
+	checks := []struct {
+		role string
+		perm string
+	}{
+		{"student", "report.submit"},
+		{"student", "report.submit.backfill"},
+		{"student", "report.view.self"},
+		{"teacher", "report.view.group"},
+		{"admin", "admin.users"},
+	}
+	for _, c := range checks {
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM role_permissions WHERE role_code = ? AND permission_code = ?`,
+			c.role, c.perm).Scan(&count); err != nil {
+			t.Fatalf("查询角色权限失败: %v", err)
+		}
+		if count != 1 {
+			t.Errorf("角色 %s 应拥有权限 %s", c.role, c.perm)
+		}
+	}
+}
+
+func TestGroupIsNowFirstClass(t *testing.T) {
+	ctx := context.Background()
+	db := openTempDB(t)
+	if err := storage.Migrate(ctx, db); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+
+	// 可以创建组节点并挂在组织下
+	if _, err := db.Exec(`INSERT INTO org_units (parent_id, kind, name, created_at) VALUES (1, 'group', 'A 组', '2026-12-08T00:00:00Z')`); err != nil {
+		t.Fatalf("应允许创建 group 节点: %v", err)
+	}
+	var groupID int64
+	if err := db.QueryRow(`SELECT id FROM org_units WHERE kind = 'group' AND name = 'A 组'`).Scan(&groupID); err != nil {
+		t.Fatalf("读取组失败: %v", err)
+	}
+
+	// user_roles 支持组范围角色，且表达式唯一索引生效
+	if _, err := db.Exec(`INSERT INTO users (username, display_name, password_hash, password_algo, status, created_at, updated_at)
+		VALUES ('u1', 'u1', 'x', 'argon2id', 'active', '2026-12-08T00:00:00Z', '2026-12-08T00:00:00Z')`); err != nil {
+		t.Fatalf("创建用户失败: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (1, 'teacher', ?)`, groupID); err != nil {
+		t.Fatalf("插入组范围角色失败: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (1, 'teacher', ?)`, groupID); err == nil {
+		t.Error("重复的组范围角色应被唯一索引拒绝")
+	}
+	// 全局角色与组范围角色可以并存
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (1, 'teacher', NULL)`); err != nil {
+		t.Fatalf("全局角色应可插入: %v", err)
 	}
 }
 
@@ -112,34 +154,5 @@ func TestSeedHasNoOrphanPermissions(t *testing.T) {
 			t.Fatalf("扫描失败: %v", err)
 		}
 		t.Errorf("角色权限映射存在悬空引用: %s -> %s", role, permission)
-	}
-}
-
-func TestSeedUiStringsCoverFrontendKeys(t *testing.T) {
-	ctx := context.Background()
-	db := openTempDB(t)
-
-	if err := storage.Migrate(ctx, db); err != nil {
-		t.Fatalf("迁移失败: %v", err)
-	}
-
-	// 前端在启动阶段必需的关键文案键
-	required := []string{
-		"app.name", "app.tagline",
-		"login.title", "login.username", "login.password", "login.submit",
-		"report.title", "report.submit", "report.date", "report.success",
-		"nav.logout",
-		"error.INVALID_CREDENTIALS", "error.UNAUTHORIZED", "error.FIELD_REQUIRED",
-		"error.FIELD_TOO_LONG", "error.INTERNAL", "error.NETWORK",
-	}
-	for _, key := range required {
-		var value string
-		err := db.QueryRow(`SELECT text_value FROM ui_strings WHERE text_key = ?`, key).Scan(&value)
-		if err != nil {
-			t.Errorf("缺少界面文案 %q: %v", key, err)
-		}
-		if value == "" {
-			t.Errorf("界面文案 %q 为空", key)
-		}
 	}
 }

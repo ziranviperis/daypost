@@ -35,6 +35,31 @@ func (s *Store) ReportByUserDate(ctx context.Context, userID int64, date string)
 	return &report, nil
 }
 
+// SubmittedDates 返回某用户在某闭区间 [from, to] 内已提交的日期（YYYY-MM-DD）。
+func (s *Store) SubmittedDates(ctx context.Context, userID int64, from, to string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT report_date FROM reports
+		WHERE user_id = ? AND report_date >= ? AND report_date <= ?
+		ORDER BY report_date`, userID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("读取提交日期失败: %w", err)
+	}
+	defer rows.Close()
+
+	var dates []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, fmt.Errorf("读取提交日期失败: %w", err)
+		}
+		dates = append(dates, date)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取提交日期失败: %w", err)
+	}
+	return dates, nil
+}
+
 // SubmitParams 是写入报告元数据的入参。正文不经过数据库。
 type SubmitParams struct {
 	UserID      int64
@@ -43,6 +68,7 @@ type SubmitParams struct {
 	SHA256      string
 	SubmittedAt time.Time
 	EditorID    int64
+	Source      string
 }
 
 // SubmitReport 在单个事务内完成「报告 upsert + 版本历史写入」。
@@ -58,12 +84,15 @@ func (s *Store) SubmitReport(ctx context.Context, p SubmitParams) (*domain.Repor
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	submittedAt := p.SubmittedAt.UTC().Format(time.RFC3339)
+	source := p.Source
+	if source == "" {
+		source = "web"
+	}
 
-	// group_id 显式写 NULL：v1 不涉及 group 层级，此列仅为 v2 预留。
 	row := tx.QueryRowContext(ctx, `
 		INSERT INTO reports
-			(user_id, report_date, status, fill_type, version, content_sha256, submitted_at, created_at, updated_at, group_id)
-		VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL)
+			(user_id, report_date, status, fill_type, version, content_sha256, submitted_at, created_at, updated_at, source)
+		VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, report_date) DO UPDATE SET
 			fill_type      = excluded.fill_type,
 			version        = reports.version + 1,
@@ -71,7 +100,7 @@ func (s *Store) SubmitReport(ctx context.Context, p SubmitParams) (*domain.Repor
 			submitted_at   = excluded.submitted_at,
 			updated_at     = excluded.updated_at
 		RETURNING id, version`,
-		p.UserID, p.Date, domain.StatusSubmitted, p.FillType, p.SHA256, submittedAt, now, now)
+		p.UserID, p.Date, domain.StatusSubmitted, p.FillType, p.SHA256, submittedAt, now, now, source)
 
 	var (
 		reportID int64
@@ -100,4 +129,24 @@ func (s *Store) SubmitReport(ctx context.Context, p SubmitParams) (*domain.Repor
 		SubmittedAt: p.SubmittedAt.UTC(),
 		SHA256:      p.SHA256,
 	}, nil
+}
+
+// ResetReports 清空所有报告、版本记录与附件（仅 debug 重置使用）。
+func (s *Store) ResetReports(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, stmt := range []string{
+		`DELETE FROM attachments`,
+		`DELETE FROM report_revisions`,
+		`DELETE FROM reports`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("重置报告数据失败: %w", err)
+		}
+	}
+	return tx.Commit()
 }

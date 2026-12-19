@@ -63,7 +63,7 @@ func userAdd(ctx context.Context, st *store.Store, hasher *auth.Hasher, args []s
 	flags := flag.NewFlagSet("user add", flag.ContinueOnError)
 	username := flags.String("username", "", "登录账号")
 	displayName := flags.String("name", "", "显示名，默认与账号相同")
-	role := flags.String("role", domain.RoleMember, "角色：member / leader / admin")
+	role := flags.String("role", domain.RoleStudent, "角色：student / teacher / admin")
 	password := flags.String("password", "", "登录口令，留空则随机生成")
 	orgID := flags.Int64("org", 0, "所属组织节点 ID，0 表示根组织")
 	if err := flags.Parse(args); err != nil {
@@ -74,9 +74,9 @@ func userAdd(ctx context.Context, st *store.Store, hasher *auth.Hasher, args []s
 		return fmt.Errorf("必须指定 --username")
 	}
 	switch *role {
-	case domain.RoleMember, domain.RoleLeader, domain.RoleAdmin:
+	case domain.RoleStudent, domain.RoleTeacher, domain.RoleAdmin:
 	default:
-		return fmt.Errorf("--role 只能是 member / leader / admin")
+		return fmt.Errorf("--role 只能是 student / teacher / admin")
 	}
 
 	if *displayName == "" {
@@ -143,8 +143,12 @@ func userList(ctx context.Context, st *store.Store) error {
 
 	fmt.Printf("%-4s  %-16s  %-14s  %-8s  %s\n", "ID", "账号", "显示名", "角色", "状态")
 	for _, user := range users {
+		roles := make([]string, 0, len(user.Roles))
+		for _, r := range user.Roles {
+			roles = append(roles, r.Code)
+		}
 		fmt.Printf("%-4d  %-16s  %-14s  %-8s  %s\n",
-			user.ID, user.Username, user.DisplayName, user.RoleCode, user.Status)
+			user.ID, user.Username, user.DisplayName, strings.Join(roles, ","), user.Status)
 	}
 	return nil
 }

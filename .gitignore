@@ -61,3 +61,6 @@ pnpm-debug.log*
 logs/
 tmp/
 .cache/
+
+# ---- 设计协作产物（视觉原型，不入库）----
+.superpowers/

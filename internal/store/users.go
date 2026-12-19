@@ -19,30 +19,23 @@ type Store struct {
 // New 构造 Store。
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
+// DB 返回底层连接，仅供测试与迁移使用。
+func (s *Store) DB() *sql.DB { return s.db }
+
 // userColumns 与 userScanTargets 必须保持列顺序一致。
-const userColumns = `id, username, display_name, status, role_code, org_unit_id, group_id, must_change_password`
+const userColumns = `id, username, display_name, status, org_unit_id`
 
 // userScanTargets 返回用户投影的扫描目标，以及把 NULL 列回填到结构体的收尾函数。
 func userScanTargets(u *domain.User) ([]any, func()) {
-	var (
-		orgUnitID sql.NullInt64
-		groupID   sql.NullInt64
-		must      int
-	)
+	var orgUnitID sql.NullInt64
 	targets := []any{
-		&u.ID, &u.Username, &u.DisplayName, &u.Status, &u.RoleCode,
-		&orgUnitID, &groupID, &must,
+		&u.ID, &u.Username, &u.DisplayName, &u.Status, &orgUnitID,
 	}
 	finish := func() {
 		if orgUnitID.Valid {
 			v := orgUnitID.Int64
 			u.OrgUnitID = &v
 		}
-		if groupID.Valid {
-			v := groupID.Int64
-			u.GroupID = &v
-		}
-		u.MustChangePassword = must == 1
 	}
 	return targets, finish
 }
@@ -70,10 +63,13 @@ func (s *Store) AuthByUsername(ctx context.Context, username string) (*AuthRecor
 		return nil, fmt.Errorf("读取用户失败: %w", err)
 	}
 	finish()
+	if err := s.fillAuthorization(ctx, &record.User); err != nil {
+		return nil, err
+	}
 	return record, nil
 }
 
-// UserByID 按主键读取用户投影。
+// UserByID 按主键读取用户投影（含角色与权限）。
 func (s *Store) UserByID(ctx context.Context, id int64) (*domain.User, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id)
 
@@ -86,6 +82,9 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*domain.User, error) {
 		return nil, fmt.Errorf("读取用户失败: %w", err)
 	}
 	finish()
+	if err := s.fillAuthorization(ctx, user); err != nil {
+		return nil, err
+	}
 	return user, nil
 }
 
@@ -108,48 +107,89 @@ type CreateUserParams struct {
 	OrgUnitID    *int64
 }
 
-// CreateUser 插入用户并返回主键。
+// CreateUser 插入用户并授予角色（全局范围），返回主键。
 func (s *Store) CreateUser(ctx context.Context, p CreateUserParams) (int64, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
-	result, err := s.db.ExecContext(ctx, `
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO users
-			(username, display_name, password_hash, password_algo, status, role_code, org_unit_id, must_change_password, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'active', ?, ?, 0, ?, ?)`,
-		p.Username, p.DisplayName, p.PasswordHash, p.PasswordAlgo, p.RoleCode, p.OrgUnitID, now, now)
+			(username, display_name, password_hash, password_algo, status, org_unit_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+		p.Username, p.DisplayName, p.PasswordHash, p.PasswordAlgo, p.OrgUnitID, now, now)
 	if err != nil {
 		return 0, fmt.Errorf("创建用户失败: %w", err)
 	}
-	return result.LastInsertId()
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("创建用户失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, NULL)`,
+		id, p.RoleCode); err != nil {
+		return 0, fmt.Errorf("授予角色失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("提交事务失败: %w", err)
+	}
+	return id, nil
 }
 
 // TouchLogin 记录最近一次登录时间。
 func (s *Store) TouchLogin(ctx context.Context, userID int64, at time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`,
-		at.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339), userID)
+		`UPDATE users SET updated_at = ? WHERE id = ?`,
+		at.UTC().Format(time.RFC3339), userID)
 	if err != nil {
 		return fmt.Errorf("更新时间失败: %w", err)
 	}
 	return nil
 }
 
-// RoleName 返回角色显示名（来自 roles 表，不写在代码里）。
-func (s *Store) RoleName(ctx context.Context, code string) (string, error) {
-	var name string
-	err := s.db.QueryRowContext(ctx, `SELECT name FROM roles WHERE code = ?`, code).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
+// RolesForUser 返回用户的全部角色分配。
+func (s *Store) RolesForUser(ctx context.Context, userID int64) ([]domain.RoleAssignment, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT role_code, group_id FROM user_roles WHERE user_id = ? ORDER BY role_code, id`, userID)
 	if err != nil {
-		return "", fmt.Errorf("读取角色失败: %w", err)
+		return nil, fmt.Errorf("读取用户角色失败: %w", err)
 	}
-	return name, nil
+	defer rows.Close()
+
+	var roles []domain.RoleAssignment
+	for rows.Next() {
+		var (
+			code  string
+			group sql.NullInt64
+		)
+		if err := rows.Scan(&code, &group); err != nil {
+			return nil, fmt.Errorf("读取用户角色失败: %w", err)
+		}
+		assignment := domain.RoleAssignment{Code: code}
+		if group.Valid {
+			v := group.Int64
+			assignment.GroupID = &v
+		}
+		roles = append(roles, assignment)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取用户角色失败: %w", err)
+	}
+	return roles, nil
 }
 
-// PermissionsForRole 返回角色拥有的权限码集合。
-func (s *Store) PermissionsForRole(ctx context.Context, roleCode string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT permission_code FROM role_permissions WHERE role_code = ? ORDER BY permission_code`, roleCode)
+// PermissionsForUser 返回用户全部角色授予的权限码（去重）。
+func (s *Store) PermissionsForUser(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT rp.permission_code
+		FROM user_roles ur
+		JOIN role_permissions rp ON rp.role_code = ur.role_code
+		WHERE ur.user_id = ?
+		ORDER BY rp.permission_code`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("读取权限失败: %w", err)
 	}
@@ -169,7 +209,22 @@ func (s *Store) PermissionsForRole(ctx context.Context, roleCode string) ([]stri
 	return codes, nil
 }
 
-// RootOrgUnitID 返回第一个组织节点的 ID（v1 只有一个根组织）。
+// fillAuthorization 给用户投影补上角色与权限。
+func (s *Store) fillAuthorization(ctx context.Context, u *domain.User) error {
+	roles, err := s.RolesForUser(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	u.Roles = roles
+	perms, err := s.PermissionsForUser(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	u.Permissions = perms
+	return nil
+}
+
+// RootOrgUnitID 返回第一个组织根节点的 ID。
 func (s *Store) RootOrgUnitID(ctx context.Context) (int64, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx,
@@ -183,7 +238,7 @@ func (s *Store) RootOrgUnitID(ctx context.Context) (int64, error) {
 	return id, nil
 }
 
-// ListUsers 返回全部账号，按主键排序。
+// ListUsers 返回全部账号（含角色），按主键排序。
 func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+userColumns+` FROM users ORDER BY id`)
 	if err != nil {
@@ -204,6 +259,13 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("读取用户列表失败: %w", err)
 	}
+	for i := range users {
+		roles, err := s.RolesForUser(ctx, users[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		users[i].Roles = roles
+	}
 	return users, nil
 }
 
@@ -211,10 +273,31 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 func (s *Store) UpdatePassword(ctx context.Context, userID int64, hash, algo string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE users SET password_hash = ?, password_algo = ?, must_change_password = 0, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET password_hash = ?, password_algo = ?, updated_at = ? WHERE id = ?`,
 		hash, algo, now, userID)
 	if err != nil {
 		return fmt.Errorf("更新口令失败: %w", err)
 	}
 	return nil
+}
+
+// RoleNames 返回角色码到显示名的映射。
+func (s *Store) RoleNames(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT code, name FROM roles`)
+	if err != nil {
+		return nil, fmt.Errorf("读取角色失败: %w", err)
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var code, name string
+		if err := rows.Scan(&code, &name); err != nil {
+			return nil, fmt.Errorf("读取角色失败: %w", err)
+		}
+		names[code] = name
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取角色失败: %w", err)
+	}
+	return names, nil
 }

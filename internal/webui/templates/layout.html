@@ -1,0 +1,37 @@
+{{define "layout"}}<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+{{if .User}}{{template "topbar" .}}{{end}}
+<main class="wrap{{.WrapClass}}">
+{{template "content" .}}
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>{{end}}
+
+{{define "topbar"}}<header class="topbar">
+  <a class="brand" href="/">DAYPOST</a>
+  <nav class="nav">
+    <a class="nav-item{{if eq .Active "home"}} is-active{{end}}" href="/">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.2 12 3l9 7.2V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.8z"/></svg>
+      首页
+    </a>
+  </nav>
+  {{if .Debug}}<form method="post" action="/debug/reset" class="debug-form">
+    <span class="debug-badge">DEBUG</span>
+    <button class="debug-link" type="submit">重置演示数据</button>
+  </form>{{end}}
+  <div class="topbar-right">
+    <span class="username">{{.User.Username}}</span>
+    <span class="avatar" aria-hidden="true">{{.Avatar}}</span>
+    <form method="post" action="/logout" class="logout-form">
+      <button class="logout-btn" type="submit">退出</button>
+    </form>
+  </div>
+</header>{{end}}

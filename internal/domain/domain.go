@@ -1,7 +1,4 @@
 // Package domain 定义跨层共享的领域类型与错误码。
-//
-// 注意：本包不包含任何面向用户的文案。错误只携带机器可读的 code 与参数，
-// 具体展示文字由 ui_strings 表提供，前端按 error.<code> 查找。
 package domain
 
 import (
@@ -21,9 +18,20 @@ const (
 
 // 角色码（与 roles.code 对应）。
 const (
-	RoleAdmin  = "admin"
-	RoleLeader = "leader"
-	RoleMember = "member"
+	RoleStudent = "student"
+	RoleTeacher = "teacher"
+	RoleAdmin   = "admin"
+)
+
+// 权限码（与 permissions.code 对应）。
+const (
+	PermReportSubmit    = "report.submit"
+	PermReportBackfill  = "report.submit.backfill"
+	PermReportViewSelf  = "report.view.self"
+	PermReportViewGroup = "report.view.group"
+	PermAdminUsers      = "admin.users"
+	PermAdminMeta       = "admin.meta"
+	PermAuditView       = "audit.view"
 )
 
 // 报告状态。
@@ -37,7 +45,7 @@ const (
 	UserDisabled = "disabled"
 )
 
-// 错误码（机器可读，前端据此查 ui_strings）。
+// 错误码（机器可读，界面文案由 Go 侧给出）。
 const (
 	CodeInvalidCredentials = "INVALID_CREDENTIALS"
 	CodeAccountDisabled    = "ACCOUNT_DISABLED"
@@ -52,31 +60,60 @@ const (
 	CodeOutOfWindow        = "REPORT_OUT_OF_WINDOW"
 	CodeNotFound           = "NOT_FOUND"
 	CodeInternal           = "INTERNAL"
+	CodeUploadTooLarge     = "UPLOAD_TOO_LARGE"
+	CodeUploadInvalid      = "UPLOAD_INVALID"
 )
 
 // DateLayout 是系统内唯一的日期字符串格式。
 const DateLayout = "2006-01-02"
 
-// User 是登录态的投影，不含密码材料。
-type User struct {
-	ID                 int64
-	Username           string
-	DisplayName        string
-	Status             string
-	RoleCode           string
-	OrgUnitID          *int64
-	GroupID            *int64 // v1 预留：所属组，恒为 nil
-	MustChangePassword bool
+// RoleAssignment 表示「某用户在某范围拥有某角色」。
+// GroupID 为 nil 表示全局角色。
+type RoleAssignment struct {
+	Code    string
+	GroupID *int64
 }
 
-// CanSubmit 判断用户是否具备提交能力。
-func (u *User) CanSubmit() bool { return u.Status == UserActive }
+// User 是登录态的用户投影，不含密码材料。
+type User struct {
+	ID          int64
+	Username    string
+	DisplayName string
+	Status      string
+	OrgUnitID   *int64
+	Roles       []RoleAssignment
+	Permissions []string
+}
 
-// Role 是权限的集合。
-type Role struct {
-	Code        string
-	Name        string
-	Description string
+// IsActive 判断账号是否启用。
+func (u *User) IsActive() bool { return u.Status == UserActive }
+
+// HasRole 判断是否拥有某角色（任一范围）。
+func (u *User) HasRole(code string) bool {
+	for _, r := range u.Roles {
+		if r.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+// HasPermission 判断是否拥有某权限。
+func (u *User) HasPermission(code string) bool {
+	for _, p := range u.Permissions {
+		if p == code {
+			return true
+		}
+	}
+	return false
+}
+
+// IsStudent 判断是否学生身份（用于首页显示提交状态卡片）。
+func (u *User) IsStudent() bool { return u.HasRole(RoleStudent) }
+
+// CanSubmit 判断用户是否具备提交能力。
+func (u *User) CanSubmit() bool {
+	return u.IsActive() && u.HasPermission(PermReportSubmit)
 }
 
 // Field 是报告字段定义，全部来自 report_fields 表。
@@ -84,6 +121,8 @@ type Field struct {
 	Key         string
 	Label       string
 	Placeholder string
+	Hint        string
+	Kind        string // text | markdown
 	Required    bool
 	MaxLength   int
 	SortOrder   int

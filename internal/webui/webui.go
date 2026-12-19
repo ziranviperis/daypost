@@ -1,59 +1,69 @@
-// Package webui 内嵌并渲染前端静态资源。
-//
-// 首页在服务端注入启动数据（界面文案、版本号），因此静态文件里不含任何硬编码文案；
-// 即便接口暂时不可用，登录页也能拿到正确的提示文字。
+// Package webui 内嵌并渲染服务端页面模板与静态资源。
 package webui
 
 import (
-	"bytes"
 	"embed"
-	"encoding/json"
 	"fmt"
+	"html/template"
+	"io"
 	"io/fs"
 )
 
-//go:embed all:static
-var staticFS embed.FS
-
-const (
-	staticRoot      = "static"
-	bootPlaceholder = "<!--BOOT-->"
-)
+//go:embed templates/*.html static
+var files embed.FS
 
 // Bundle 是嵌入式前端资源包。
 type Bundle struct {
+	pages  map[string]*template.Template
 	assets fs.FS
-	index  []byte
 }
 
-// New 加载嵌入的前端资源。
+// 每个页面模板文件定义 "content"，由 layout.html 的 "layout" 包起来。
+var pageNames = []string{"login", "home", "report", "error"}
+
+// New 加载嵌入的模板与静态资源。
 func New() (*Bundle, error) {
-	assets, err := fs.Sub(staticFS, staticRoot)
+	layout, err := files.ReadFile("templates/layout.html")
 	if err != nil {
-		return nil, fmt.Errorf("加载前端资源失败: %w", err)
+		return nil, fmt.Errorf("读取布局模板失败: %w", err)
 	}
-	index, err := fs.ReadFile(staticFS, staticRoot+"/index.html")
+	base, err := template.New("layout").Funcs(template.FuncMap{}).Parse(string(layout))
 	if err != nil {
-		return nil, fmt.Errorf("加载首页失败: %w", err)
+		return nil, fmt.Errorf("解析布局模板失败: %w", err)
 	}
-	if !bytes.Contains(index, []byte(bootPlaceholder)) {
-		return nil, fmt.Errorf("首页模板缺少 %s 占位符", bootPlaceholder)
+
+	bundle := &Bundle{pages: map[string]*template.Template{}}
+	for _, name := range pageNames {
+		raw, err := files.ReadFile("templates/" + name + ".html")
+		if err != nil {
+			return nil, fmt.Errorf("读取页面模板 %s 失败: %w", name, err)
+		}
+		clone, err := base.Clone()
+		if err != nil {
+			return nil, fmt.Errorf("复制布局模板失败: %w", err)
+		}
+		if _, err := clone.Parse(string(raw)); err != nil {
+			return nil, fmt.Errorf("解析页面模板 %s 失败: %w", name, err)
+		}
+		bundle.pages[name] = clone
 	}
-	return &Bundle{assets: assets, index: index}, nil
+
+	assets, err := fs.Sub(files, "static")
+	if err != nil {
+		return nil, fmt.Errorf("加载静态资源失败: %w", err)
+	}
+	bundle.assets = assets
+	return bundle, nil
+}
+
+// Render 渲染指定页面到 w。
+func (b *Bundle) Render(w io.Writer, page string, data any) error {
+	tpl, ok := b.pages[page]
+	if !ok {
+		return fmt.Errorf("未知页面模板 %q", page)
+	}
+	return tpl.ExecuteTemplate(w, "layout", data)
 }
 
 // Assets 返回静态资源根文件系统。
 func (b *Bundle) Assets() fs.FS { return b.assets }
-
-// IndexHTML 渲染首页并注入启动数据。
-//
-// 启动数据放在 type="application/json" 的 script 块里：浏览器不会执行它，
-// 因此不触发 CSP 的 inline-script 限制，同时 json.Marshal 会转义 < > & 防止提前闭合标签。
-func (b *Bundle) IndexHTML(boot any) ([]byte, error) {
-	payload, err := json.Marshal(boot)
-	if err != nil {
-		return nil, fmt.Errorf("序列化启动数据失败: %w", err)
-	}
-	block := fmt.Sprintf(`<script type="application/json" id="daypost-boot">%s</script>`, payload)
-	return bytes.Replace(b.index, []byte(bootPlaceholder), []byte(block), 1), nil
-}

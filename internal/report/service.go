@@ -146,6 +146,7 @@ func (s *Service) Submit(ctx context.Context, user *domain.User, date string, bl
 		SHA256:      hex.EncodeToString(sum[:]),
 		SubmittedAt: meta.SubmittedAt,
 		EditorID:    user.ID,
+		Source:      "web",
 	})
 	if err != nil {
 		// 文件已写入但元数据未落库：保留文件不影响一致性（下次提交会重新覆盖），
@@ -179,6 +180,20 @@ func (s *Service) earliestDate(today string) string {
 		return today
 	}
 	return start.AddDate(0, 0, -s.BackfillDays).Format(domain.DateLayout)
+}
+
+// EarliestDate 返回允许补交的最早日期（闭区间）。
+func (s *Service) EarliestDate(today string) string { return s.earliestDate(today) }
+
+// BackfillAllowed 判断某日期是否在允许提交的范围内（不晚于今天，且不早于补交窗口）。
+func (s *Service) BackfillAllowed(date, today string) bool {
+	if date > today {
+		return false
+	}
+	if s.BackfillDays > 0 && date < s.earliestDate(today) {
+		return false
+	}
+	return true
 }
 
 // persist 把正文写入文件：先归档旧版本，再原子写入新版本。

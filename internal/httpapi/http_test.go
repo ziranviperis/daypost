@@ -1,0 +1,399 @@
+package httpapi_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"daypost/internal/auth"
+	"daypost/internal/clock"
+	"daypost/internal/domain"
+	"daypost/internal/httpapi"
+	"daypost/internal/report"
+	"daypost/internal/storage"
+	"daypost/internal/store"
+	"daypost/internal/webui"
+)
+
+var shanghai = mustLocation("Asia/Shanghai")
+
+func mustLocation(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+	return loc
+}
+
+const testPassword = "test-password-123"
+
+func testLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
+}
+
+type harness struct {
+	server  *httptest.Server
+	store   *store.Store
+	db      *sql.DB
+	dataDir string
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, shanghai)
+	dataDir := t.TempDir()
+
+	db, err := storage.Open(filepath.Join(dataDir, "test.db"))
+	if err != nil {
+		t.Fatalf("打开数据库失败: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	if err := storage.Migrate(context.Background(), db); err != nil {
+		t.Fatalf("执行迁移失败: %v", err)
+	}
+
+	st := store.New(db)
+	hasher := auth.NewHasher()
+
+	orgID, err := st.RootOrgUnitID(context.Background())
+	if err != nil {
+		t.Fatalf("读取组织失败: %v", err)
+	}
+	for _, account := range []struct {
+		username string
+		role     string
+	}{
+		{"stu1", domain.RoleStudent},
+		{"teacher1", domain.RoleTeacher},
+	} {
+		hash, hashErr := hasher.Hash(testPassword)
+		if hashErr != nil {
+			t.Fatalf("计算口令哈希失败: %v", hashErr)
+		}
+		if _, err := st.CreateUser(context.Background(), store.CreateUserParams{
+			Username:     account.username,
+			DisplayName:  account.username,
+			PasswordHash: hash,
+			PasswordAlgo: auth.Algorithm,
+			RoleCode:     account.role,
+			OrgUnitID:    &orgID,
+		}); err != nil {
+			t.Fatalf("创建用户失败: %v", err)
+		}
+	}
+
+	files, err := report.NewFiles(dataDir)
+	if err != nil {
+		t.Fatalf("初始化文件存储失败: %v", err)
+	}
+	attachments, err := report.NewAttachmentService(st, dataDir)
+	if err != nil {
+		t.Fatalf("初始化附件服务失败: %v", err)
+	}
+
+	reports := &report.Service{
+		Store:        st,
+		Files:        files,
+		Clock:        clock.Fixed{T: now},
+		Location:     shanghai,
+		BackfillDays: 7,
+	}
+	bundle, err := webui.New()
+	if err != nil {
+		t.Fatalf("加载前端资源失败: %v", err)
+	}
+
+	router := httpapi.NewRouter(httpapi.Deps{
+		Store:        st,
+		Sessions:     auth.NewManager(st, clock.Fixed{T: now}, time.Hour),
+		Passwords:    hasher,
+		Reports:      reports,
+		Attachments:  attachments,
+		Web:          bundle,
+		Clock:        clock.Fixed{T: now},
+		Logger:       testLogger(),
+		Version:      "test",
+		SecureCookie: false,
+	})
+
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	return &harness{server: server, store: st, db: db, dataDir: dataDir}
+}
+
+func (h *harness) client(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("创建 cookie jar 失败: %v", err)
+	}
+	return &http.Client{
+		Jar:     jar,
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func (h *harness) get(t *testing.T, client *http.Client, path string) (*http.Response, string) {
+	t.Helper()
+	response, err := client.Get(h.server.URL + path)
+	if err != nil {
+		t.Fatalf("请求失败: %v", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("读取响应失败: %v", err)
+	}
+	return response, string(body)
+}
+
+func (h *harness) postForm(t *testing.T, client *http.Client, path string, form url.Values) (*http.Response, string) {
+	t.Helper()
+	response, err := client.PostForm(h.server.URL+path, form)
+	if err != nil {
+		t.Fatalf("请求失败: %v", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("读取响应失败: %v", err)
+	}
+	return response, string(body)
+}
+
+func (h *harness) login(t *testing.T, client *http.Client, username string) {
+	t.Helper()
+	response, body := h.postForm(t, client, "/login", url.Values{
+		"username": {username},
+		"password": {testPassword},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("登录应跳转，实际 %d: %s", response.StatusCode, body)
+	}
+}
+
+func validForm() url.Values {
+	return url.Values{
+		"blocks.plan":    {"复习爬虫 3"},
+		"blocks.content": {"- 爬虫：基础网址没写上\n- mysql：多表查询要巩固"},
+		"blocks.issue":   {"pandas 日期转换没掌握"},
+		"blocks.reflect": {"进度有点慢"},
+	}
+}
+
+func TestUnauthenticatedRedirectsToLogin(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+
+	response, _ := h.get(t, client, "/")
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/login" {
+		t.Fatalf("未登录访问首页应跳 /login，实际 %d %s", response.StatusCode, response.Header.Get("Location"))
+	}
+
+	response, body := h.get(t, client, "/login")
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "登录") {
+		t.Fatalf("登录页不应正常渲染: %d", response.StatusCode)
+	}
+}
+
+func TestStudentHomeShowsCalendarWithoutSubmission(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	response, body := h.get(t, client, "/")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("首页应返回 200，实际 %d", response.StatusCode)
+	}
+	for _, want := range []string{"报告提交状态", "你今日还未提交报告", "去提交"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("首页应包含 %q", want)
+		}
+	}
+	if strings.Contains(body, `data-date="2026-12-08" data-status="已提交`) {
+		t.Error("尚未提交时热力图不应把今天标成已提交")
+	}
+}
+
+func TestSubmitThenHomeMarksTheDay(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	response, body := h.postForm(t, client, "/report/2026-12-08", validForm())
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/" {
+		t.Fatalf("提交后应跳回首页，实际 %d %s: %s", response.StatusCode, response.Header.Get("Location"), body)
+	}
+
+	_, home := h.get(t, client, "/")
+	if !strings.Contains(home, "你今日已提交报告") {
+		t.Error("提交后首页应显示已提交")
+	}
+	if !strings.Contains(home, `data-date="2026-12-08" data-status="已提交 · 待评审"`) {
+		t.Error("提交后热力图应把今天标成已提交 · 待评审")
+	}
+	if !strings.Contains(home, "修改报告") {
+		t.Error("已提交时应提供修改报告")
+	}
+
+	// 报告页应回填已提交内容
+	_, raw := h.get(t, client, "/report/2026-12-08")
+	if !strings.Contains(raw, "复习爬虫 3") {
+		t.Error("报告页应回填已提交内容")
+	}
+}
+
+func TestBackfillPastDay(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	response, _ := h.postForm(t, client, "/report/2026-12-05", validForm())
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("补交应跳回首页，实际 %d", response.StatusCode)
+	}
+
+	_, home := h.get(t, client, "/?d=2026-12-05")
+	if !strings.Contains(home, "这一天已提交报告") {
+		t.Error("补交后选中该日应显示已提交")
+	}
+	if !strings.Contains(home, `data-date="2026-12-05" data-status="已提交`) {
+		t.Error("补交的日期应在热力图中被标注")
+	}
+}
+
+func TestUnsubmittedPastDayOffersBackfill(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	_, home := h.get(t, client, "/?d=2026-12-05")
+	if !strings.Contains(home, "这一天还未有报告提交") {
+		t.Error("未提交的往日应提示没有报告")
+	}
+	if !strings.Contains(home, "去补交") {
+		t.Error("补交窗口内应提供去补交")
+	}
+}
+
+func TestSubmitValidationShowsFieldError(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	form := validForm()
+	form.Set("blocks.content", "   ")
+	response, body := h.postForm(t, client, "/report/2026-12-08", form)
+	if response.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("缺少必填字段应返回 422，实际 %d", response.StatusCode)
+	}
+	if !strings.Contains(body, "学习内容") {
+		t.Error("错误页应指出缺失的字段")
+	}
+}
+
+func TestTeacherHomeHasNoStatusCard(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "teacher1")
+
+	response, body := h.get(t, client, "/")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("教师首页应返回 200，实际 %d", response.StatusCode)
+	}
+	if strings.Contains(body, "报告提交状态") {
+		t.Error("非学生首页不应展示报告提交状态卡片")
+	}
+}
+
+func TestLogoutClearsSession(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	response, _ := h.postForm(t, client, "/logout", url.Values{})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("退出应跳转，实际 %d", response.StatusCode)
+	}
+	response, _ = h.get(t, client, "/")
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("退出后访问首页应跳登录页，实际 %d", response.StatusCode)
+	}
+}
+
+func TestUploadImageAndFetchIt(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+	if err != nil {
+		t.Fatalf("解码测试图片失败: %v", err)
+	}
+
+	var buf strings.Builder
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", "shot.png")
+	if err != nil {
+		t.Fatalf("构造表单失败: %v", err)
+	}
+	if _, err := part.Write(png); err != nil {
+		t.Fatalf("写入图片失败: %v", err)
+	}
+	writer.Close()
+
+	request, err := http.NewRequest(http.MethodPost, h.server.URL+"/upload", strings.NewReader(buf.String()))
+	if err != nil {
+		t.Fatalf("构造请求失败: %v", err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("X-Requested-With", "daypost")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("上传失败: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("上传应成功，实际 %d", response.StatusCode)
+	}
+
+	var payload struct {
+		URL  string `json:"url"`
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("解析上传响应失败: %v", err)
+	}
+	if payload.URL == "" || payload.Name != "shot.png" {
+		t.Fatalf("上传响应异常: %+v", payload)
+	}
+
+	imageResponse, body := h.get(t, client, payload.URL)
+	if imageResponse.StatusCode != http.StatusOK {
+		t.Fatalf("上传后应能读取图片，实际 %d", imageResponse.StatusCode)
+	}
+	if imageResponse.Header.Get("Content-Type") != "image/png" {
+		t.Errorf("图片 Content-Type = %q", imageResponse.Header.Get("Content-Type"))
+	}
+	if len(body) == 0 {
+		t.Error("图片内容为空")
+	}
+}

@@ -1,0 +1,28 @@
+{{define "content"}}
+<section class="card card--auth">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V3.2A1.2 1.2 0 0 1 10.2 2h3.6A1.2 1.2 0 0 1 15 3.2V4"/><path d="M9 10h6M9 14h6M9 18h3"/></svg>
+    </div>
+    <div>
+      <h1 class="card-title">登录</h1>
+      <p class="card-sub">请使用分配的账号登录</p>
+    </div>
+  </header>
+  <div class="card-body">
+    {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+    <form method="post" action="/login" class="auth-form" autocomplete="off">
+      <div class="auth-row">
+        <label for="username">账号</label>
+        <input class="input" id="username" name="username" type="text" autocomplete="username"
+               autocapitalize="none" spellcheck="false" value="{{.Username}}" required autofocus>
+      </div>
+      <div class="auth-row">
+        <label for="password">密码</label>
+        <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn-primary btn-block" type="submit">登录</button>
+    </form>
+  </div>
+</section>
+{{end}}

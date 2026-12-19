@@ -1,0 +1,637 @@
+(function () {
+  'use strict';
+
+  var editors = Array.prototype.slice.call(document.querySelectorAll('.editor[data-field]'));
+  if (!editors.length) return;
+
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) {}
+
+  var bodies = editors.map(function (ed) { return ed.querySelector('.editor-body'); }).filter(Boolean);
+  var activeBody = null;
+
+  function findBody(node) {
+    for (var i = 0; i < bodies.length; i++) {
+      if (bodies[i].contains(node)) return bodies[i];
+    }
+    return null;
+  }
+
+  function grow(el) {
+    el.style.height = 'auto';
+    var max = 520;
+    el.style.height = Math.min(el.scrollHeight, max) + 'px';
+  }
+  bodies.forEach(function (body) {
+    body.addEventListener('focus', function () { activeBody = body; });
+    body.addEventListener('input', function () { grow(body); });
+    grow(body);
+  });
+
+  function placeCaretAtEnd(el) {
+    el.focus();
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  // ---------- 图片：上传并插入 ----------
+  var picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = 'image/*';
+  picker.style.display = 'none';
+  document.body.appendChild(picker);
+  var pickerTarget = null;
+
+  function uploadImage(file, body) {
+    if (!file || !/^image\//.test(file.type)) return;
+    var data = new FormData();
+    data.append('file', file);
+    fetch('/upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'daypost' },
+      body: data
+    }).then(function (res) {
+      if (!res.ok) throw new Error('upload failed: ' + res.status);
+      return res.json();
+    }).then(function (payload) {
+      insertImage(body, payload.url, payload.name || file.name);
+    }).catch(function () {
+      window.alert('图片上传失败，请重试');
+    });
+  }
+
+  function insertImage(body, url, alt) {
+    body.focus();
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !body.contains(sel.anchorNode)) placeCaretAtEnd(body);
+    var safeAlt = String(alt || '图片').replace(/"/g, '&quot;');
+    document.execCommand('insertHTML', false,
+      '<p><img src="' + url + '" alt="' + safeAlt + '"></p><p><br></p>');
+    grow(body);
+  }
+
+  picker.addEventListener('change', function () {
+    var file = picker.files && picker.files[0];
+    if (file && pickerTarget) uploadImage(file, pickerTarget);
+    picker.value = '';
+  });
+
+  // ---------- 选中文本：浮出格式工具条 ----------
+  var selBar = document.createElement('div');
+  selBar.className = 'sel-toolbar';
+  selBar.hidden = true;
+  selBar.setAttribute('role', 'toolbar');
+  selBar.setAttribute('aria-label', '文本格式');
+  selBar.innerHTML =
+    '<button type="button" data-cmd="bold" title="加粗" aria-label="加粗"><b>B</b></button>' +
+    '<button type="button" data-cmd="italic" title="斜体" aria-label="斜体"><i>I</i></button>' +
+    '<button type="button" data-cmd="strikeThrough" title="删除线" aria-label="删除线"><span class="strike">S</span></button>' +
+    '<button type="button" data-act="link" title="链接" aria-label="链接">链接</button>';
+  document.body.appendChild(selBar);
+
+  var barBody = null;
+
+  function clearImgSelection() {
+    Array.prototype.forEach.call(document.querySelectorAll('.editor-body img.is-selected'), function (img) {
+      img.classList.remove('is-selected');
+    });
+  }
+
+  function imageOnlySelection(range) {
+    var frag = range.cloneContents();
+    var imgs = Array.prototype.slice.call(frag.querySelectorAll('img'));
+    if (!imgs.length) return false;
+    return (frag.textContent || '').replace(/[\s\u00a0]/g, '') === '';
+  }
+
+  function hideBar() {
+    selBar.hidden = true;
+    barBody = null;
+  }
+
+  function updateBar() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) { hideBar(); return; }
+    var range = sel.getRangeAt(0);
+    if (range.collapsed) { hideBar(); return; }
+    var body = findBody(range.commonAncestorContainer);
+    if (!body) { hideBar(); clearImgSelection(); return; }
+    if (imageOnlySelection(range)) { hideBar(); return; }
+
+    barBody = body;
+    selBar.hidden = false;
+    var barW = selBar.offsetWidth || 150;
+    var rect = range.getBoundingClientRect();
+    var left = rect.left + rect.width / 2 - barW / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - barW - 8));
+    var top = rect.top - selBar.offsetHeight - 8;
+    if (top < 8) top = rect.bottom + 8;
+    selBar.style.left = left + 'px';
+    selBar.style.top = top + 'px';
+  }
+
+  var selTimer = null;
+  document.addEventListener('selectionchange', function () {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(updateBar, 20);
+  });
+
+  selBar.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  selBar.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('button') : null;
+    if (!btn) return;
+    var body = barBody || activeBody;
+    if (!body) return;
+    if (btn.dataset.cmd) {
+      document.execCommand(btn.dataset.cmd, false, null);
+    } else if (btn.dataset.act === 'link') {
+      var url = window.prompt('链接地址', 'https://');
+      if (url) document.execCommand('createLink', false, url);
+    }
+    if (body) grow(body);
+    updateBar();
+  });
+
+  // ---------- 右键：插入菜单 ----------
+  var ctx = document.createElement('div');
+  ctx.className = 'ctx-menu';
+  ctx.hidden = true;
+  ctx.setAttribute('role', 'menu');
+  ctx.innerHTML =
+    '<button class="ctx-item" type="button" data-insert="image">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15.5 16 10 5.5 20"/></svg>' +
+    '插入图片</button>' +
+    '<button class="ctx-item" type="button" data-insert="ul">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1.3" fill="currentColor" stroke="none"/></svg>' +
+    '无序列表</button>' +
+    '<button class="ctx-item" type="button" data-insert="ol">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h11M10 12h11M10 18h11"/><path d="M3.6 5.2 4.8 4.5V8M3.4 11.4c.4-.6 1-.9 1.6-.6.7.3.8 1.1.2 1.7L3.4 15h2.4" stroke-width="1.4"/><path d="M3.5 16.8h2.2l-1.3 1.8h.4c.6 0 1 .5 1 1.1s-.5 1.1-1.1 1.1c-.5 0-1-.3-1.1-.7" stroke-width="1.4"/></svg>' +
+    '有序列表</button>' +
+    '<button class="ctx-item" type="button" data-insert="quote">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7H5v4h4v4H5M19 7h-4v4h4v4h-4"/></svg>' +
+    '引用</button>' +
+    '<button class="ctx-item" type="button" data-insert="code">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 8-4 4 4 4M15 8l4 4-4 4"/></svg>' +
+    '代码块</button>';
+  document.body.appendChild(ctx);
+
+  var ctxBody = null;
+
+  function hideCtx() { ctx.hidden = true; }
+
+  function showCtx(x, y) {
+    ctx.hidden = false;
+    var w = ctx.offsetWidth || 150;
+    var h = ctx.offsetHeight || 190;
+    ctx.style.left = Math.max(8, Math.min(x, window.innerWidth - w - 8)) + 'px';
+    ctx.style.top = Math.max(8, Math.min(y, window.innerHeight - h - 8)) + 'px';
+  }
+
+  bodies.forEach(function (body) {
+    body.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      ctxBody = body;
+      activeBody = body;
+
+      // 把光标放到右键点击处
+      var range = null;
+      if (document.caretRangeFromPoint) {
+        range = document.caretRangeFromPoint(e.clientX, e.clientY);
+      } else if (document.caretPositionFromPoint) {
+        var pos = document.caretPositionFromPoint(e.clientX, e.clientY);
+        if (pos) {
+          range = document.createRange();
+          range.setStart(pos.offsetNode, pos.offset);
+          range.collapse(true);
+        }
+      }
+      if (range && body.contains(range.startContainer)) {
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        placeCaretAtEnd(body);
+      }
+
+      hideBar();
+      clearImgSelection();
+      showCtx(e.clientX, e.clientY);
+    });
+  });
+
+  ctx.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  ctx.addEventListener('click', function (e) {
+    var item = e.target.closest ? e.target.closest('.ctx-item') : null;
+    if (!item || !ctxBody) return;
+    var kind = item.dataset.insert;
+    hideCtx();
+    ctxBody.focus();
+
+    if (kind === 'image') {
+      pickerTarget = ctxBody;
+      picker.click();
+      return;
+    }
+    if (kind === 'ul') document.execCommand('insertUnorderedList', false, null);
+    if (kind === 'ol') document.execCommand('insertOrderedList', false, null);
+    if (kind === 'quote') document.execCommand('formatBlock', false, 'blockquote');
+    if (kind === 'code') document.execCommand('insertHTML', false, '<pre><code><br></code></pre>');
+    grow(ctxBody);
+  });
+
+  document.addEventListener('click', function (e) {
+    if (!ctx.hidden && !ctx.contains(e.target)) hideCtx();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { hideCtx(); hideBar(); }
+  });
+  window.addEventListener('scroll', hideCtx, true);
+  window.addEventListener('resize', hideCtx);
+
+  // ---------- 图片：点击选中、退格删除 ----------
+  function nearestBlock(node, body) {
+    var cur = node;
+    while (cur && cur !== body) {
+      if (cur.nodeType === 1 && /^(P|DIV|LI|BLOCKQUOTE|PRE|H[1-3]|UL|OL)$/.test(cur.tagName)) return cur;
+      cur = cur.parentNode;
+    }
+    return body;
+  }
+
+  function siblingBeforeBlock(node, body) {
+    var block = nearestBlock(node, body);
+    if (block === body) return null;
+    var prev = block.previousElementSibling;
+    while (prev) {
+      if (prev.tagName === 'IMG') return prev;
+      var text = (prev.textContent || '').replace(/[\s\u00a0]/g, '');
+      if (text !== '') return null;
+      var imgs = prev.querySelectorAll('img');
+      if (imgs.length) return imgs[imgs.length - 1];
+      prev = prev.previousElementSibling;
+    }
+    return null;
+  }
+
+  function imageBeforeCaret(range, body) {
+    var node = range.startContainer;
+    var offset = range.startOffset;
+    if (node.nodeType === 3) {
+      if (offset > 0) return null;
+      var sib = node.previousSibling;
+      while (sib && sib.nodeType === 3 && sib.nodeValue === '') sib = sib.previousSibling;
+      if (sib && sib.nodeType === 1) {
+        if (sib.tagName === 'IMG') return sib;
+        var text = (sib.textContent || '').replace(/[\s\u00a0]/g, '');
+        if (text === '') {
+          var imgs = sib.querySelectorAll('img');
+          if (imgs.length) return imgs[imgs.length - 1];
+        }
+      }
+      return siblingBeforeBlock(node, body);
+    }
+    if (offset > 0) {
+      var child = node.childNodes[offset - 1];
+      if (child.nodeType === 3) return null;
+      if (child.nodeType === 1) {
+        if (child.tagName === 'IMG') return child;
+        var t = (child.textContent || '').replace(/[\s\u00a0]/g, '');
+        if (t === '') {
+          var inChild = child.querySelectorAll('img');
+          if (inChild.length) return inChild[inChild.length - 1];
+        }
+        return null;
+      }
+      return null;
+    }
+    return siblingBeforeBlock(node, body);
+  }
+
+  function imageAfterCaret(range, body) {
+    var node = range.startContainer;
+    var offset = range.startOffset;
+    if (node.nodeType === 3) {
+      if (offset < node.nodeValue.length) return null;
+      var sib = node.nextSibling;
+      while (sib && sib.nodeType === 3 && sib.nodeValue === '') sib = sib.nextSibling;
+      if (sib && sib.nodeType === 1) {
+        if (sib.tagName === 'IMG') return sib;
+        var text = (sib.textContent || '').replace(/[\s\u00a0]/g, '');
+        if (text === '') {
+          var imgs = sib.querySelectorAll('img');
+          if (imgs.length) return imgs[0];
+        }
+      }
+      return null;
+    }
+    if (offset < node.childNodes.length) {
+      var child = node.childNodes[offset];
+      if (child.nodeType === 3) return null;
+      if (child.nodeType === 1) {
+        if (child.tagName === 'IMG') return child;
+        var t = (child.textContent || '').replace(/[\s\u00a0]/g, '');
+        if (t === '') {
+          var inChild = child.querySelectorAll('img');
+          if (inChild.length) return inChild[0];
+        }
+      }
+      return null;
+    }
+    var block = nearestBlock(node, body);
+    var next = block.nextElementSibling;
+    while (next) {
+      if (next.tagName === 'IMG') return next;
+      var nt = (next.textContent || '').replace(/[\s\u00a0]/g, '');
+      if (nt === '') {
+        var nim = next.querySelectorAll('img');
+        if (nim.length) return nim[0];
+        next = next.nextElementSibling;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  function removeImage(img) {
+    var body = findBody(img);
+    if (!body) return;
+    var block = img.parentNode;
+    var onlyImg = block && block !== body &&
+      (block.textContent || '').replace(/[\s\u00a0]/g, '') === '' &&
+      block.querySelectorAll('img').length === 1;
+
+    var next = null, prev = null;
+    if (onlyImg) {
+      next = block.nextElementSibling;
+      prev = block.previousElementSibling;
+      block.parentNode.removeChild(block);
+    } else {
+      img.parentNode.removeChild(img);
+    }
+
+    clearImgSelection();
+    body.focus();
+    var target = next || prev;
+    if (target) {
+      var r = document.createRange();
+      if (next) {
+        r.setStart(target, 0);
+      } else {
+        r.selectNodeContents(target);
+        r.collapse(false);
+      }
+      var s = window.getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+    } else {
+      placeCaretAtEnd(body);
+    }
+    grow(body);
+  }
+
+  bodies.forEach(function (body) {
+    body.addEventListener('click', function (e) {
+      var img = e.target && e.target.tagName === 'IMG' ? e.target : null;
+      if (img && body.contains(img)) {
+        e.preventDefault();
+        clearImgSelection();
+        img.classList.add('is-selected');
+        var range = document.createRange();
+        range.selectNode(img);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        hideBar();
+      } else if (!e.target || e.target.tagName !== 'IMG') {
+        clearImgSelection();
+      }
+    });
+
+    body.addEventListener('keydown', function (e) {
+      if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+      var sel = window.getSelection();
+      if (!sel || !sel.rangeCount) return;
+      var range = sel.getRangeAt(0);
+
+      // 1) 选中的内容只有图片（点击图片或拖选）
+      if (!range.collapsed) {
+        if (imageOnlySelection(range)) {
+          e.preventDefault();
+          var frag = range.cloneContents();
+          var imgs = Array.prototype.slice.call(frag.querySelectorAll('img'));
+          imgs.forEach(function (img) {
+            // 找到正文里对应的那张图再删
+            var all = body.querySelectorAll('img');
+            for (var i = 0; i < all.length; i++) {
+              if (all[i].getAttribute('src') === img.getAttribute('src')) {
+                removeImage(all[i]);
+                break;
+              }
+            }
+          });
+        }
+        return;
+      }
+
+      // 2) 折叠光标：紧邻前后有图片
+      if (e.key === 'Backspace') {
+        var prev = imageBeforeCaret(range, body);
+        if (prev) { e.preventDefault(); removeImage(prev); }
+      } else {
+        var next = imageAfterCaret(range, body);
+        if (next) { e.preventDefault(); removeImage(next); }
+      }
+    });
+  });
+
+  // ---------- 粘贴：图片上传；其他纯文本 ----------
+  bodies.forEach(function (body) {
+    body.addEventListener('paste', function (e) {
+      var items = Array.prototype.slice.call((e.clipboardData && e.clipboardData.items) || []);
+      var img = items.filter(function (i) { return i.type.indexOf('image/') === 0; })[0];
+      if (img) {
+        e.preventDefault();
+        activeBody = body;
+        uploadImage(img.getAsFile(), body);
+        return;
+      }
+      e.preventDefault();
+      var text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      document.execCommand('insertText', false, text);
+      grow(body);
+    });
+
+    ['dragover', 'drop'].forEach(function (evt) {
+      body.addEventListener(evt, function (e) {
+        e.preventDefault();
+        if (evt === 'drop') {
+          var file = e.dataTransfer.files && e.dataTransfer.files[0];
+          if (file && /^image\//.test(file.type)) uploadImage(file, body);
+        }
+      });
+    });
+  });
+
+  // ---------- 提交前：DOM → Markdown ----------
+  // elementMarkdown 负责给「这个元素自己」套上标记（加粗/斜体/链接…）；
+  // inlineMarkdown 则串起一个节点的所有子节点。
+  function elementMarkdown(el) {
+    var tag = el.tagName.toLowerCase();
+    var inner = inlineMarkdown(el);
+    if (tag === 'strong' || tag === 'b') return '**' + inner + '**';
+    if (tag === 'em' || tag === 'i') return '*' + inner + '*';
+    if (tag === 's' || tag === 'strike' || tag === 'del') return '~~' + inner + '~~';
+    if (tag === 'code') return '`' + inner + '`';
+    if (tag === 'a') return '[' + inner + '](' + el.getAttribute('href') + ')';
+    if (tag === 'img') return '![' + (el.getAttribute('alt') || '') + '](' + el.getAttribute('src') + ')';
+    if (tag === 'br') return '\n';
+    return inner;
+  }
+
+  function inlineMarkdown(node) {
+    var s = '';
+    Array.prototype.forEach.call(node.childNodes, function (child) {
+      if (child.nodeType === 3) { s += child.nodeValue.replace(/\s+/g, ' '); return; }
+      if (child.nodeType !== 1) return;
+      s += elementMarkdown(child);
+    });
+    return s;
+  }
+
+  function toMarkdown(root) {
+    var out = [];
+    var inlineTags = { b: 1, strong: 1, i: 1, em: 1, s: 1, strike: 1, del: 1, code: 1, a: 1, span: 1, font: 1, u: 1, sub: 1, sup: 1, img: 1 };
+
+    function pushText(buf) {
+      var text = buf.replace(/[ \t]+/g, ' ').replace(/^\n+|\n+$/g, '').trim();
+      if (text) out.push(text);
+    }
+
+    function walk(node) {
+      var textBuf = '';
+      Array.prototype.forEach.call(node.childNodes, function (child) {
+        if (child.nodeType === 3) {
+          textBuf += child.nodeValue;
+          return;
+        }
+        if (child.nodeType !== 1) return;
+        var tag = child.tagName.toLowerCase();
+
+        if (tag === 'br') {
+          textBuf += '\n';
+          return;
+        }
+        if (inlineTags[tag]) {
+          textBuf += elementMarkdown(child);
+          return;
+        }
+
+        if (textBuf.trim()) {
+          pushText(textBuf);
+          textBuf = '';
+        }
+
+        if (tag === 'ul' || tag === 'ol') {
+          var i = 1;
+          Array.prototype.forEach.call(child.children, function (li) {
+            if (li.tagName.toLowerCase() !== 'li') return;
+            out.push((tag === 'ul' ? '- ' : (i++) + '. ') + inlineMarkdown(li).trim());
+          });
+        } else if (tag === 'blockquote') {
+          out.push('> ' + inlineMarkdown(child).trim().replace(/\n/g, '\n> '));
+        } else if (tag === 'pre') {
+          out.push('```\n' + child.textContent.replace(/\n$/, '') + '\n```');
+        } else if (/^h[1-3]$/.test(tag)) {
+          out.push(new Array(Number(tag[1]) + 1).join('#') + ' ' + inlineMarkdown(child).trim());
+        } else if (tag === 'p') {
+          var kids = Array.prototype.slice.call(child.children);
+          var onlyImages = kids.length > 0 && kids.every(function (c) { return c.tagName.toLowerCase() === 'img'; });
+          if (onlyImages) {
+            kids.forEach(function (img) {
+              out.push('![' + (img.getAttribute('alt') || '') + '](' + img.getAttribute('src') + ')');
+            });
+          } else {
+            var text = inlineMarkdown(child).trim();
+            if (text) out.push(text);
+          }
+        } else {
+          walk(child);
+        }
+      });
+      if (textBuf.trim()) pushText(textBuf);
+    }
+
+    walk(root);
+    return out.join('\n\n');
+  }
+
+  var form = document.getElementById('report-form');
+  if (form) {
+    form.addEventListener('submit', function () {
+      editors.forEach(function (editor) {
+        var body = editor.querySelector('.editor-body');
+        var field = editor.querySelector('.editor-value');
+        if (body && field) field.value = toMarkdown(body);
+      });
+    });
+  }
+})();
+
+// ---------- 热力图悬停提示 ----------
+(function () {
+  var grid = document.querySelector('.hm-grid');
+  if (!grid) return;
+
+  var tip = document.createElement('div');
+  tip.className = 'hm-tip';
+  tip.hidden = true;
+  document.body.appendChild(tip);
+
+  function hide() { tip.hidden = true; }
+
+  function show(cell) {
+    var date = cell.getAttribute('data-date');
+    var status = cell.getAttribute('data-status');
+    if (!date) return;
+
+    tip.innerHTML = '';
+    var dateLine = document.createElement('span');
+    dateLine.className = 'hm-tip-date';
+    dateLine.textContent = date;
+    var statusLine = document.createElement('span');
+    statusLine.className = 'hm-tip-status';
+    statusLine.textContent = status || '';
+    tip.appendChild(dateLine);
+    tip.appendChild(statusLine);
+    tip.hidden = false;
+
+    var rect = cell.getBoundingClientRect();
+    var w = tip.offsetWidth;
+    var h = tip.offsetHeight;
+    var left = rect.left + rect.width / 2 - w / 2;
+    left = Math.max(6, Math.min(left, window.innerWidth - w - 6));
+    var top = rect.top - h - 6;
+    if (top < 6) top = rect.bottom + 6;
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+
+  grid.addEventListener('mouseover', function (e) {
+    var cell = e.target.closest ? e.target.closest('.hm-cell') : null;
+    if (cell) show(cell);
+  });
+  grid.addEventListener('mouseout', function (e) {
+    var cell = e.target.closest ? e.target.closest('.hm-cell') : null;
+    if (cell) hide();
+  });
+  window.addEventListener('scroll', hide, true);
+  window.addEventListener('resize', hide);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') hide();
+  });
+})();

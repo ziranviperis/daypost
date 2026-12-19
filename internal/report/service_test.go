@@ -73,7 +73,7 @@ func newFixture(t *testing.T, now time.Time) *fixture {
 		DisplayName:  "测试员",
 		PasswordHash: "x",
 		PasswordAlgo: "argon2id",
-		RoleCode:     domain.RoleMember,
+		RoleCode:     domain.RoleStudent,
 		OrgUnitID:    &orgID,
 	})
 	if err != nil {
@@ -90,10 +90,10 @@ func newFixture(t *testing.T, now time.Time) *fixture {
 
 func validBlocks() map[string]string {
 	return map[string]string{
-		"training_plan":    "上肢推日：卧推 4×8 @ 70kg",
-		"training_content": "卧推 4×8 完成，辅助引体 3×10",
-		"training_issue":   "右肩略有不适",
-		"training_summary": "整体状态不错，下次加 2.5kg",
+		"plan":    "上肢推日：卧推 4×8 @ 70kg",
+		"content": "卧推 4×8 完成，辅助引体 3×10",
+		"issue":   "右肩略有不适",
+		"reflect": "整体状态不错，下次加 2.5kg",
 	}
 }
 
@@ -125,7 +125,7 @@ func TestSubmitOnTimeWritesMarkdown(t *testing.T) {
 		t.Fatalf("报告文件未落盘: %v", err)
 	}
 	content := string(raw)
-	if want := "## 我今天的训练计划 <!-- field:training_plan -->"; !strings.Contains(content, want) {
+	if want := "## 学习计划 <!-- field:plan -->"; !strings.Contains(content, want) {
 		t.Errorf("文件缺少字段小节 %q:\n%s", want, content)
 	}
 	if want := "上肢推日：卧推 4×8 @ 70kg"; !strings.Contains(content, want) {
@@ -142,7 +142,7 @@ func TestResubmitArchivesPreviousVersion(t *testing.T) {
 	}
 
 	updated := validBlocks()
-	updated["training_summary"] = "补充：训练后拉伸 10 分钟"
+	updated["reflect"] = "补充：训练后拉伸 10 分钟"
 	view, err := f.service.Submit(context.Background(), f.user, "2026-12-07", updated)
 	if err != nil {
 		t.Fatalf("再次提交失败: %v", err)
@@ -176,8 +176,8 @@ func TestResubmitArchivesPreviousVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取失败: %v", err)
 	}
-	if got.Blocks["training_summary"] != updated["training_summary"] {
-		t.Errorf("回读正文不一致: %q", got.Blocks["training_summary"])
+	if got.Blocks["reflect"] != updated["reflect"] {
+		t.Errorf("回读正文不一致: %q", got.Blocks["reflect"])
 	}
 }
 
@@ -215,14 +215,14 @@ func TestSubmitRequiresFields(t *testing.T) {
 	f := newFixture(t, now)
 
 	blocks := validBlocks()
-	blocks["training_issue"] = "   "
+	blocks["content"] = "   "
 
 	_, err := f.service.Submit(context.Background(), f.user, "2026-12-07", blocks)
 	domainErr := assertCode(t, err, domain.CodeFieldRequired)
-	if domainErr.Meta["field"] != "training_issue" {
+	if domainErr.Meta["field"] != "content" {
 		t.Errorf("错误字段 = %q", domainErr.Meta["field"])
 	}
-	if domainErr.Meta["field_label"] != "我今天的训练问题" {
+	if domainErr.Meta["field_label"] != "学习内容" {
 		t.Errorf("错误提示应带数据库里的字段标签，实际 %q", domainErr.Meta["field_label"])
 	}
 }
@@ -231,12 +231,12 @@ func TestFieldMaxLength(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
 	f := newFixture(t, now)
 
-	if _, err := f.db.Exec(`UPDATE report_fields SET max_length = 5 WHERE field_key = 'training_plan'`); err != nil {
+	if _, err := f.db.Exec(`UPDATE report_fields SET max_length = 5 WHERE field_key = 'plan'`); err != nil {
 		t.Fatalf("调整字段长度失败: %v", err)
 	}
 
 	blocks := validBlocks()
-	blocks["training_plan"] = "这是一段明显超过五个字的内容"
+	blocks["plan"] = "这是一段明显超过五个字的内容"
 
 	_, err := f.service.Submit(context.Background(), f.user, "2026-12-07", blocks)
 	assertCode(t, err, domain.CodeFieldTooLong)

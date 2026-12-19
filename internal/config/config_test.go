@@ -10,8 +10,6 @@ import (
 	"daypost/internal/domain"
 )
 
-const testSecret = "0123456789abcdef0123456789abcdef"
-
 func writeEnvFile(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), ".env")
@@ -26,7 +24,6 @@ func TestLoadPrecedence(t *testing.T) {
 DAYPOST_LISTEN=:9000
 DAYPOST_TIMEZONE=Asia/Tokyo
 DAYPOST_BACKFILL_DAYS=3
-DAYPOST_SECRET="`+testSecret+`"
 `)
 	t.Setenv("DAYPOST_ENV_FILE", envFile)
 	// 环境变量优先于 .env
@@ -54,27 +51,26 @@ DAYPOST_SECRET="`+testSecret+`"
 	}
 }
 
-func TestValidateRequiresSecret(t *testing.T) {
+func TestDebugUsesMemoryDB(t *testing.T) {
 	t.Setenv("DAYPOST_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
-	t.Setenv("DAYPOST_SECRET", "")
+	t.Setenv("DAYPOST_DEBUG", "1")
+	t.Setenv("DAYPOST_DB_PATH", "")
+	t.Setenv("DAYPOST_DATA_DIR", "")
 
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("加载配置失败: %v", err)
 	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("缺少 DAYPOST_SECRET 时应校验失败")
+	if !cfg.Debug {
+		t.Fatal("DAYPOST_DEBUG=1 时 Debug 应为 true")
 	}
-
-	cfg.Secret = testSecret
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("补齐密钥后应校验通过: %v", err)
+	if cfg.DBPath != ":memory:" {
+		t.Errorf("DBPath = %q，期望 :memory:", cfg.DBPath)
 	}
 }
 
 func TestValidateRejectsBadValues(t *testing.T) {
 	t.Setenv("DAYPOST_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
-	t.Setenv("DAYPOST_SECRET", testSecret)
 
 	cases := []struct {
 		name  string

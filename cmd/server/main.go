@@ -38,7 +38,7 @@ func main() {
 		return
 	}
 
-	// 账号管理子命令（v0.1 尚无管理后台）
+	// 账号管理子命令
 	if len(os.Args) > 1 && os.Args[1] == "user" {
 		if err := runUserCommand(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "daypost user: %v\n", err)
@@ -69,7 +69,7 @@ func healthcheck() error {
 	}
 
 	client := &http.Client{Timeout: 3 * time.Second}
-	response, err := client.Get("http://" + net.JoinHostPort(host, port) + "/api/v1/healthz")
+	response, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
 	if err != nil {
 		return err
 	}
@@ -114,11 +114,16 @@ func run() error {
 	st := store.New(db)
 	hasher := auth.NewHasher()
 
-	if err := ensureAdmin(runCtx, st, hasher, cfg, logger); err != nil {
+	if err := seedUsers(runCtx, st, hasher, cfg, logger); err != nil {
 		return err
 	}
 
 	files, err := report.NewFiles(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+
+	attachments, err := report.NewAttachmentService(st, cfg.DataDir)
 	if err != nil {
 		return err
 	}
@@ -145,10 +150,12 @@ func run() error {
 		Sessions:     sessions,
 		Passwords:    hasher,
 		Reports:      reports,
+		Attachments:  attachments,
 		Web:          bundle,
 		Clock:        clock.System{},
 		Logger:       logger,
 		Version:      version,
+		Debug:        cfg.Debug,
 		SecureCookie: false,
 	})
 
@@ -169,6 +176,7 @@ func run() error {
 			"addr", cfg.Listen,
 			"version", version,
 			"db", cfg.DBPath,
+			"debug", cfg.Debug,
 			"reports_dir", files.Root(),
 			"timezone", cfg.Timezone,
 			"deadline", cfg.DeadlineSpec,
@@ -199,22 +207,17 @@ func run() error {
 	return nil
 }
 
-// ensureAdmin 在库中没有任何用户时，用配置创建初始管理员。
-func ensureAdmin(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *config.Config, logger *slog.Logger) error {
+// seedUsers 在库中没有任何用户时创建初始账号。
+//
+// 非 debug：用 DAYPOST_ADMIN_PASSWORD 创建管理员，未设置则直接报错。
+// debug：额外创建 stu1 / teacher1 两个演示账号，口令与账号相同。
+func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *config.Config, logger *slog.Logger) error {
 	count, err := st.CountUsers(ctx)
 	if err != nil {
 		return err
 	}
 	if count > 0 {
 		return nil
-	}
-	if strings.TrimSpace(cfg.AdminPassword) == "" {
-		return fmt.Errorf("首次启动需要设置 DAYPOST_ADMIN_PASSWORD 以创建初始管理员账号")
-	}
-
-	hash, err := hasher.Hash(cfg.AdminPassword)
-	if err != nil {
-		return err
 	}
 
 	orgUnitID, err := st.RootOrgUnitID(ctx)
@@ -226,20 +229,48 @@ func ensureAdmin(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg 
 		orgUnit = &orgUnitID
 	}
 
-	id, err := st.CreateUser(ctx, store.CreateUserParams{
-		Username:     cfg.AdminUser,
-		DisplayName:  cfg.AdminName,
-		PasswordHash: hash,
-		PasswordAlgo: auth.Algorithm,
-		RoleCode:     domain.RoleAdmin,
-		OrgUnitID:    orgUnit,
-	})
-	if err != nil {
-		return err
+	create := func(username, password, displayName, role string) error {
+		hash, err := hasher.Hash(password)
+		if err != nil {
+			return err
+		}
+		id, err := st.CreateUser(ctx, store.CreateUserParams{
+			Username:     username,
+			DisplayName:  displayName,
+			PasswordHash: hash,
+			PasswordAlgo: auth.Algorithm,
+			RoleCode:     role,
+			OrgUnitID:    orgUnit,
+		})
+		if err != nil {
+			return err
+		}
+		logger.Info("已创建初始账号", "username", username, "role", role, "id", id)
+		return nil
 	}
 
-	logger.Info("已创建初始管理员账号", "username", cfg.AdminUser, "id", id)
-	return nil
+	if cfg.Debug {
+		demos := []struct {
+			username, password, displayName, role string
+		}{
+			{"stu1", "stu1", "学生 stu1", domain.RoleStudent},
+			{"teacher1", "teacher1", "教师 teacher1", domain.RoleTeacher},
+			{"admin", "admin", "管理员", domain.RoleAdmin},
+		}
+		for _, demo := range demos {
+			if err := create(demo.username, demo.password, demo.displayName, demo.role); err != nil {
+				return err
+			}
+		}
+		logger.Info("debug 模式已创建演示账号（口令与账号相同）",
+			"student", "stu1/stu1", "teacher", "teacher1/teacher1", "admin", "admin/admin")
+		return nil
+	}
+
+	if strings.TrimSpace(cfg.AdminPassword) == "" {
+		return fmt.Errorf("首次启动需要设置 DAYPOST_ADMIN_PASSWORD 以创建初始管理员账号")
+	}
+	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin)
 }
 
 // janitor 定期清理过期会话。
