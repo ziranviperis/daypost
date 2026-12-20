@@ -1059,6 +1059,27 @@
       genericModals.forEach(function (modal) { closeGeneric(modal); });
     });
   }
+
+  // 分组编辑器：选择器搜索与全选
+  Array.prototype.forEach.call(document.querySelectorAll('[data-picker-search]'), function (input) {
+    var target = document.getElementById(input.getAttribute('data-picker-search'));
+    if (!target) return;
+    input.addEventListener('input', function () {
+      var q = (input.value || '').trim().toLowerCase();
+      Array.prototype.forEach.call(target.querySelectorAll('.picker-item'), function (item) {
+        item.hidden = q !== '' && (item.getAttribute('data-search') || '').toLowerCase().indexOf(q) < 0;
+      });
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-picker-all]'), function (toggle) {
+    var target = document.getElementById(toggle.getAttribute('data-picker-all'));
+    if (!target) return;
+    toggle.addEventListener('change', function () {
+      Array.prototype.forEach.call(target.querySelectorAll('.picker-item:not([hidden]) input[type=checkbox]'), function (box) {
+        box.checked = toggle.checked;
+      });
+    });
+  });
 })();
 
 // ---------- 热力图：列宽固定，按卡片宽度自动决定显示多少列 ----------

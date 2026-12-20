@@ -406,6 +406,59 @@ func TestMemberImportExcel(t *testing.T) {
 	}
 }
 
+func TestGroupPickerBatchAddUsers(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	ctx := context.Background()
+	groupA := h.createGroup(t, "A 组")
+	groupB := h.createGroup(t, "B 组")
+	a1 := createTestUser(t, h, "sa1", "学生甲", domain.RoleStudent, &groupA)
+	a2 := createTestUser(t, h, "sa2", "学生乙", domain.RoleStudent, &groupA)
+	t2 := createTestUser(t, h, "tb1", "教师乙", domain.RoleTeacher, &groupB)
+
+	_, page := h.get(t, admin, fmt.Sprintf("/groups?g=%d", groupA))
+	for _, want := range []string{"添加学生", "member-picker", "搜索用户名或姓名", "学生乙", "sa2", "添加教师", "teacher-picker", "tb1"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("组编辑弹窗应包含用户选择器内容 %q", want)
+		}
+	}
+
+	// 通过选择器批量提交多个学生账号
+	response, _ := h.postForm(t, admin, fmt.Sprintf("/groups/%d/members", groupA), url.Values{
+		"username": {"sa1", "sa2"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("批量添加组成员应成功，实际 %d", response.StatusCode)
+	}
+	for _, id := range []int64{a1, a2} {
+		u, _ := h.store.UserByID(ctx, id)
+		if u.OrgUnitID == nil || *u.OrgUnitID != groupA {
+			t.Errorf("学生 %d 应加入 A 组", id)
+		}
+	}
+
+	// 通过选择器批量提交教师账号
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/groups/%d/teachers", groupA), url.Values{
+		"username": {"tb1"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("添加组教师应成功，实际 %d", response.StatusCode)
+	}
+	teachers, err := h.store.GroupTeachers(ctx, groupA)
+	if err != nil {
+		t.Fatalf("读取组教师失败: %v", err)
+	}
+	found := false
+	for _, teacher := range teachers {
+		if teacher.ID == t2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("教师 tb1 应被加入 A 组")
+	}
+}
+
 func TestGroupRenameAndDelete(t *testing.T) {
 	h := newHarness(t)
 	admin := createAdminClient(t, h)

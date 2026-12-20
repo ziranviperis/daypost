@@ -1,0 +1,116 @@
+{{define "group-editor"}}
+<form class="auth-form settings-form" id="group-rename-form" method="post" action="/groups/{{.GroupID}}">
+  <div class="auth-row">
+    <label for="group-edit-name">组名</label>
+    <input class="input" id="group-edit-name" name="name" value="{{.GroupName}}" maxlength="50" required>
+  </div>
+</form>
+
+<div class="divider"></div>
+
+<div class="group-label">成员</div>
+{{if .Members}}
+<ul class="member-list">
+  {{range .Members}}
+  <li class="member-row">
+    <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+    <span class="member-name">{{.DisplayName}}</span>
+    <span class="member-username">{{.Username}}</span>
+    <form class="row-action-form" method="post" action="/groups/{{$.GroupID}}/members/{{.UserID}}/remove" data-confirm="确定把「{{.Username}}」移出本组吗？">
+      <button class="link-btn danger-btn" type="submit">移出</button>
+    </form>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="muted">组里还没有成员</p>
+{{end}}
+
+{{if .AvailableMembers}}
+<div class="group-picker">
+  <div class="group-picker-head">
+    <span class="group-picker-title">添加学生</span>
+    <input class="input picker-search" type="search" placeholder="搜索用户名或姓名..." data-picker-search="member-picker" aria-label="搜索可添加的学生">
+  </div>
+  <form method="post" action="/groups/{{.GroupID}}/members">
+    <div class="picker-scroll" id="member-picker">
+      {{range .AvailableMembers}}
+      <label class="picker-item" data-search="{{.DisplayName}} {{.Username}}">
+        <input type="checkbox" name="username" value="{{.Username}}">
+        <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+        <span class="picker-name">{{.DisplayName}}</span>
+        <span class="picker-username">{{.Username}}</span>
+        {{if .GroupName}}<span class="group-tag">{{.GroupName}}</span>{{end}}
+      </label>
+      {{end}}
+    </div>
+    <div class="picker-foot">
+      <label class="check-inline"><input type="checkbox" data-picker-all="member-picker">全选</label>
+      <button class="btn-primary btn-sm" type="submit">添加选中</button>
+    </div>
+  </form>
+</div>
+{{else}}
+<p class="muted">没有可添加的学生</p>
+{{end}}
+
+<div class="divider"></div>
+
+<div class="group-label">教师</div>
+{{if .Teachers}}
+<ul class="member-list">
+  {{range .Teachers}}
+  <li class="member-row">
+    <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+    <span class="member-name">{{.DisplayName}}</span>
+    <span class="member-username">{{.Username}}</span>
+    {{if $.CanAssignTeacher}}
+    <form class="row-action-form" method="post" action="/groups/{{$.GroupID}}/teachers/{{.UserID}}/remove" data-confirm="确定撤销「{{.Username}}」在本组的教师身份吗？">
+      <button class="link-btn danger-btn" type="submit">撤销</button>
+    </form>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="muted">还没有分配教师</p>
+{{end}}
+
+{{if .CanAssignTeacher}}
+{{if .AvailableTeachers}}
+<div class="group-picker">
+  <div class="group-picker-head">
+    <span class="group-picker-title">添加教师</span>
+    <input class="input picker-search" type="search" placeholder="搜索用户名或姓名..." data-picker-search="teacher-picker" aria-label="搜索可添加的教师">
+  </div>
+  <form method="post" action="/groups/{{.GroupID}}/teachers">
+    <div class="picker-scroll" id="teacher-picker">
+      {{range .AvailableTeachers}}
+      <label class="picker-item" data-search="{{.DisplayName}} {{.Username}}">
+        <input type="checkbox" name="username" value="{{.Username}}">
+        <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+        <span class="picker-name">{{.DisplayName}}</span>
+        <span class="picker-username">{{.Username}}</span>
+      </label>
+      {{end}}
+    </div>
+    <div class="picker-foot">
+      <label class="check-inline"><input type="checkbox" data-picker-all="teacher-picker">全选</label>
+      <button class="btn-primary btn-sm" type="submit">添加选中</button>
+    </div>
+  </form>
+</div>
+{{else}}
+<p class="muted">没有可添加的教师</p>
+{{end}}
+{{end}}
+
+<div class="card-foot">
+  {{if .Modal}}
+  <button class="btn-ghost" type="button" data-close-group-edit>取消</button>
+  {{else}}
+  <a class="btn-ghost" href="{{.BackURL}}">取消</a>
+  {{end}}
+  <button class="btn-primary" type="submit" form="group-rename-form">保存</button>
+</div>
+{{end}}

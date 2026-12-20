@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -21,10 +22,11 @@ type groupListItem struct {
 
 // groupDetailView 是组管理页右侧当前选中的组。
 type groupDetailView struct {
-	ID      int64
-	Name    string
-	Members []memberRow
-	EditURL string
+	ID       int64
+	Name     string
+	Members  []memberRow
+	Teachers []memberRow
+	EditURL  string
 }
 
 type groupPageData struct {
@@ -36,15 +38,18 @@ type groupPageData struct {
 	Error     string
 }
 
-// groupEditData 是「编辑分组」页的数据。
+// groupEditData 是「编辑分组」弹窗/页面所需的数据。
 type groupEditData struct {
 	baseData
-	GroupID          int64
-	GroupName        string
-	Members          []memberRow
-	Teachers         []memberRow
-	CanAssignTeacher bool
-	BackURL          string
+	GroupID           int64
+	GroupName         string
+	Members           []memberRow
+	Teachers          []memberRow
+	AvailableMembers  []memberRow
+	AvailableTeachers []memberRow
+	CanAssignTeacher  bool
+	Modal             bool
+	BackURL           string
 }
 
 func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupListItem, *groupDetailView, *groupEditData, error) {
@@ -92,11 +97,13 @@ func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupListIt
 					Avatar: webui.AvatarSVG(m.Username),
 				})
 			}
-			detail = dv
 			edit, err = d.loadGroupEditData(r.Context(), user, g.ID, g.Name)
 			if err != nil {
 				return nil, nil, nil, err
 			}
+			edit.Modal = true
+			dv.Teachers = edit.Teachers
+			detail = dv
 		}
 	}
 	return items, detail, edit, nil
@@ -109,8 +116,10 @@ func (d Deps) renderGroups(w http.ResponseWriter, r *http.Request, user *domain.
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
 	}
+	base := d.base(r, user, "组管理", "groups")
+	base.WrapClass = " wrap--groups"
 	data := groupPageData{
-		baseData:  d.base(r, user, "组管理", "groups"),
+		baseData:  base,
 		Groups:    items,
 		Detail:    detail,
 		Edit:      edit,
@@ -138,6 +147,18 @@ func (d Deps) loadGroupEditData(ctx context.Context, user *domain.User, groupID 
 	if err != nil {
 		return nil, err
 	}
+	users, err := d.Store.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := d.Store.ListGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groupNames := make(map[int64]string, len(groups))
+	for _, g := range groups {
+		groupNames[g.ID] = g.Name
+	}
 
 	data := &groupEditData{
 		GroupID:          groupID,
@@ -145,18 +166,64 @@ func (d Deps) loadGroupEditData(ctx context.Context, user *domain.User, groupID 
 		CanAssignTeacher: user.HasPermission(domain.PermAdminUsers),
 		BackURL:          "/groups?g=" + strconv.FormatInt(groupID, 10),
 	}
+	memberIDs := make(map[int64]bool, len(members))
 	for _, m := range members {
+		memberIDs[m.ID] = true
 		data.Members = append(data.Members, memberRow{
 			UserID: m.ID, Username: m.Username, DisplayName: m.DisplayName,
 			Avatar: webui.AvatarSVG(m.Username),
 		})
 	}
+	teacherIDs := make(map[int64]bool, len(teachers))
 	for _, t := range teachers {
+		teacherIDs[t.ID] = true
 		data.Teachers = append(data.Teachers, memberRow{
 			UserID: t.ID, Username: t.Username, DisplayName: t.DisplayName,
 			Avatar: webui.AvatarSVG(t.Username),
 		})
 	}
+
+	for _, u := range users {
+		if u.Status != domain.UserActive {
+			continue
+		}
+		if u.HasRole(domain.RoleStudent) && !memberIDs[u.ID] {
+			groupName := ""
+			if u.OrgUnitID != nil {
+				groupName = groupNames[*u.OrgUnitID]
+			}
+			data.AvailableMembers = append(data.AvailableMembers, memberRow{
+				UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
+				Avatar: webui.AvatarSVG(u.Username), GroupName: groupName,
+			})
+		}
+		if u.HasRole(domain.RoleTeacher) && !teacherIDs[u.ID] {
+			globalTeacher := false
+			alreadyInGroup := false
+			for _, role := range u.Roles {
+				if role.Code != domain.RoleTeacher {
+					continue
+				}
+				if role.GroupID == nil {
+					globalTeacher = true
+				} else if *role.GroupID == groupID {
+					alreadyInGroup = true
+				}
+			}
+			if !globalTeacher && !alreadyInGroup {
+				data.AvailableTeachers = append(data.AvailableTeachers, memberRow{
+					UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
+					Avatar: webui.AvatarSVG(u.Username),
+				})
+			}
+		}
+	}
+	sort.Slice(data.AvailableMembers, func(i, j int) bool {
+		return data.AvailableMembers[i].Username < data.AvailableMembers[j].Username
+	})
+	sort.Slice(data.AvailableTeachers, func(i, j int) bool {
+		return data.AvailableTeachers[i].Username < data.AvailableTeachers[j].Username
+	})
 	return data, nil
 }
 
@@ -301,25 +368,43 @@ func (d Deps) handleGroupAddMember(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 
-	username := strings.TrimSpace(r.PostFormValue("username"))
-	if username == "" {
-		d.renderGroups(w, r, user, "请输入要添加的账号", http.StatusBadRequest)
+	if err := r.ParseForm(); err != nil {
+		d.renderGroups(w, r, user, "请求内容格式不正确", http.StatusBadRequest)
 		return
 	}
-	target, err := d.Store.FindUserByUsername(r.Context(), username)
-	if err != nil {
-		d.Logger.Error("读取用户失败", "username", username, "error", err)
-		d.renderGroups(w, r, user, "读取账号失败", http.StatusInternalServerError)
+	seen := map[string]bool{}
+	var usernames []string
+	for _, raw := range r.PostForm["username"] {
+		name := strings.TrimSpace(raw)
+		if name != "" && !seen[name] {
+			seen[name] = true
+			usernames = append(usernames, name)
+		}
+	}
+	if len(usernames) == 0 {
+		d.renderGroups(w, r, user, "请选择要添加的用户", http.StatusBadRequest)
 		return
 	}
-	if target == nil {
-		d.renderGroups(w, r, user, "找不到账号「"+username+"」", http.StatusBadRequest)
-		return
+	targets := make([]*domain.User, 0, len(usernames))
+	for _, username := range usernames {
+		target, err := d.Store.FindUserByUsername(r.Context(), username)
+		if err != nil {
+			d.Logger.Error("读取用户失败", "username", username, "error", err)
+			d.renderGroups(w, r, user, "读取账号失败", http.StatusInternalServerError)
+			return
+		}
+		if target == nil {
+			d.renderGroups(w, r, user, "找不到账号「"+username+"」", http.StatusBadRequest)
+			return
+		}
+		targets = append(targets, target)
 	}
-	if err := d.Store.AddGroupMember(r.Context(), groupID, target.ID); err != nil {
-		d.Logger.Error("添加组成员失败", "error", err)
-		d.renderGroups(w, r, user, "添加成员失败", http.StatusInternalServerError)
-		return
+	for _, target := range targets {
+		if err := d.Store.AddGroupMember(r.Context(), groupID, target.ID); err != nil {
+			d.Logger.Error("添加组成员失败", "error", err)
+			d.renderGroups(w, r, user, "添加成员失败", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.Redirect(w, r, "/groups?g="+strconv.FormatInt(groupID, 10), http.StatusSeeOther)
 }
@@ -353,21 +438,48 @@ func (d Deps) handleGroupAddTeacher(w http.ResponseWriter, r *http.Request, user
 		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
 		return
 	}
-	username := strings.TrimSpace(r.PostFormValue("username"))
-	target, err := d.Store.FindUserByUsername(r.Context(), username)
-	if err != nil {
-		d.Logger.Error("读取用户失败", "username", username, "error", err)
-		d.renderGroups(w, r, user, "读取账号失败", http.StatusInternalServerError)
+	if _, err := d.Store.GroupByID(r.Context(), groupID); err != nil {
+		d.Logger.Error("读取组失败", "error", err)
+		d.renderGroups(w, r, user, "读取组失败", http.StatusInternalServerError)
 		return
 	}
-	if target == nil {
-		d.renderGroups(w, r, user, "找不到账号「"+username+"」", http.StatusBadRequest)
+	if err := r.ParseForm(); err != nil {
+		d.renderGroups(w, r, user, "请求内容格式不正确", http.StatusBadRequest)
 		return
 	}
-	if err := d.Store.AddGroupTeacher(r.Context(), groupID, target.ID); err != nil {
-		d.Logger.Error("分配组教师失败", "error", err)
-		d.renderGroups(w, r, user, "分配教师失败", http.StatusInternalServerError)
+	seen := map[string]bool{}
+	var usernames []string
+	for _, raw := range r.PostForm["username"] {
+		name := strings.TrimSpace(raw)
+		if name != "" && !seen[name] {
+			seen[name] = true
+			usernames = append(usernames, name)
+		}
+	}
+	if len(usernames) == 0 {
+		d.renderGroups(w, r, user, "请选择要添加的教师", http.StatusBadRequest)
 		return
+	}
+	targets := make([]*domain.User, 0, len(usernames))
+	for _, username := range usernames {
+		target, err := d.Store.FindUserByUsername(r.Context(), username)
+		if err != nil {
+			d.Logger.Error("读取用户失败", "username", username, "error", err)
+			d.renderGroups(w, r, user, "读取账号失败", http.StatusInternalServerError)
+			return
+		}
+		if target == nil {
+			d.renderGroups(w, r, user, "找不到账号「"+username+"」", http.StatusBadRequest)
+			return
+		}
+		targets = append(targets, target)
+	}
+	for _, target := range targets {
+		if err := d.Store.AddGroupTeacher(r.Context(), groupID, target.ID); err != nil {
+			d.Logger.Error("分配组教师失败", "error", err)
+			d.renderGroups(w, r, user, "分配教师失败", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.Redirect(w, r, "/groups?g="+strconv.FormatInt(groupID, 10), http.StatusSeeOther)
 }

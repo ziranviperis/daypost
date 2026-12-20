@@ -48,6 +48,7 @@ type memberRow struct {
 	Username    string
 	DisplayName string
 	Avatar      template.HTML
+	GroupName   string
 }
 
 // heatLevelForRatio 把「提交人数 / 总人数」映射到热力等级：

@@ -1,18 +1,18 @@
 {{define "content"}}
 {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
-<section class="card">
-  <header class="card-head">
-    <div class="card-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-    </div>
-    <div>
-      <h1 class="card-title">组管理</h1>
-      <p class="card-sub">管理班级分组与成员</p>
-    </div>
-    {{if .CanCreate}}<button class="btn-primary head-action" type="button" data-modal-open="new-group-modal">＋ 新建组</button>{{end}}
-  </header>
-  <div class="card-body">
-    <div class="groups-layout">
+<div class="groups-cards">
+  <section class="card groups-side-card">
+    <header class="card-head card-head--compact">
+      <div class="card-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
+      <div>
+        <h1 class="card-title">组管理</h1>
+        <p class="card-sub">切换或新建分组</p>
+      </div>
+    </header>
+    <div class="card-body">
+      {{if .CanCreate}}<button class="btn-primary btn-block group-new-btn" type="button" data-modal-open="new-group-modal">＋ 新建组</button>{{end}}
       <aside class="group-side">
         {{range .Groups}}
         <a class="group-side-item{{if .Active}} is-active{{end}}" href="{{.URL}}">
@@ -22,45 +22,63 @@
         {{else}}
         <p class="muted">还没有组</p>
         {{end}}
-        {{if .CanCreate}}
-        <button class="group-side-add" type="button" data-modal-open="new-group-modal">＋ 新建组</button>
-        {{end}}
       </aside>
-
-      <div class="group-main">
-        {{with .Detail}}
-        <div class="group-main-head">
-          <div>
-            <span class="group-main-name">{{.Name}}</span>
-            <span class="group-main-count">{{len .Members}} 名成员</span>
-          </div>
-          <div class="group-actions">
-            <a class="btn-ghost btn-sm" href="{{.EditURL}}" data-open-group-edit>编辑</a>
-            <form class="row-action-form" method="post" action="/groups/{{.ID}}/delete" data-confirm="确定删除分组「{{.Name}}」吗？组内成员会变为未分组，教师的组范围也会被移除。">
-              <button class="link-btn danger-btn" type="submit">删除</button>
-            </form>
-          </div>
-        </div>
-        {{if .Members}}
-        <ul class="member-list">
-          {{range .Members}}
-          <li class="member-row">
-            <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
-            <span class="member-name">{{.DisplayName}}</span>
-            <span class="member-username">{{.Username}}</span>
-          </li>
-          {{end}}
-        </ul>
-        {{else}}
-        <p class="muted">组里还没有成员</p>
-        {{end}}
-        {{else}}
-        <p class="muted">还没有分配给你的组</p>
-        {{end}}
-      </div>
     </div>
-  </div>
-</section>
+  </section>
+
+  <section class="card groups-main-card">
+    {{with .Detail}}
+    <header class="card-head card-head--compact">
+      <div class="card-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+      </div>
+      <div>
+        <h2 class="card-title">{{.Name}}</h2>
+        <p class="card-sub">{{len .Members}} 名成员</p>
+      </div>
+      <div class="group-actions">
+        <a class="btn-ghost btn-sm" href="{{.EditURL}}" data-open-group-edit>编辑</a>
+        <form class="row-action-form" method="post" action="/groups/{{.ID}}/delete" data-confirm="确定删除分组「{{.Name}}」吗？组内成员会变为未分组，教师的组范围也会被移除。">
+          <button class="link-btn danger-btn" type="submit">删除</button>
+        </form>
+      </div>
+    </header>
+    <div class="card-body">
+      <div class="group-label">成员</div>
+      {{if .Members}}
+      <ul class="member-list">
+        {{range .Members}}
+        <li class="member-row">
+          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+          <span class="member-name">{{.DisplayName}}</span>
+          <span class="member-username">{{.Username}}</span>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="muted">组里还没有成员</p>
+      {{end}}
+      {{if .Teachers}}
+      <div class="divider"></div>
+      <div class="group-label">教师</div>
+      <ul class="member-list">
+        {{range .Teachers}}
+        <li class="member-row">
+          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+          <span class="member-name">{{.DisplayName}}</span>
+          <span class="member-username">{{.Username}}</span>
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+    </div>
+    {{else}}
+    <div class="card-body">
+      <p class="muted">还没有分配给你的组</p>
+    </div>
+    {{end}}
+  </section>
+</div>
 
 {{if .CanCreate}}
 <div class="modal-backdrop" id="new-group-modal" hidden>
@@ -90,7 +108,7 @@
 
 {{with .Edit}}
 <div class="modal-backdrop" id="group-edit-backdrop" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="group-edit-title">
+  <div class="modal modal--lg" role="dialog" aria-modal="true" aria-labelledby="group-edit-title">
     <div class="modal-head">
       <div>
         <div class="modal-title" id="group-edit-title">编辑分组</div>
@@ -99,69 +117,7 @@
       <button class="modal-close" type="button" data-close-group-edit aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
-      <form class="auth-form settings-form" id="group-edit-rename-form" method="post" action="/groups/{{.GroupID}}">
-        <div class="auth-row">
-          <label for="group-edit-name">组名</label>
-          <input class="input" id="group-edit-name" name="name" value="{{.GroupName}}" maxlength="50" required>
-        </div>
-      </form>
-
-      <div class="divider"></div>
-
-      <div class="group-label">成员</div>
-      {{if .Members}}
-      <ul class="member-list">
-        {{range .Members}}
-        <li class="member-row">
-          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
-          <span class="member-name">{{.DisplayName}}</span>
-          <span class="member-username">{{.Username}}</span>
-          <form class="row-action-form" method="post" action="/groups/{{$.Edit.GroupID}}/members/{{.UserID}}/remove" data-confirm="确定把「{{.Username}}」移出本组吗？">
-            <button class="link-btn danger-btn" type="submit">移出</button>
-          </form>
-        </li>
-        {{end}}
-      </ul>
-      {{else}}
-      <p class="muted">组里还没有成员</p>
-      {{end}}
-      <form class="inline-form add-form" method="post" action="/groups/{{.GroupID}}/members">
-        <input class="input" name="username" placeholder="输入学生账号" maxlength="50" required>
-        <button class="btn-ghost" type="submit">添加成员</button>
-      </form>
-
-      <div class="divider"></div>
-
-      <div class="group-label">教师</div>
-      {{if .Teachers}}
-      <ul class="member-list">
-        {{range .Teachers}}
-        <li class="member-row">
-          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
-          <span class="member-name">{{.DisplayName}}</span>
-          <span class="member-username">{{.Username}}</span>
-          {{if $.Edit.CanAssignTeacher}}
-          <form class="row-action-form" method="post" action="/groups/{{$.Edit.GroupID}}/teachers/{{.UserID}}/remove" data-confirm="确定撤销「{{.Username}}」在本组的教师身份吗？">
-            <button class="link-btn danger-btn" type="submit">撤销</button>
-          </form>
-          {{end}}
-        </li>
-        {{end}}
-      </ul>
-      {{else}}
-      <p class="muted">还没有分配教师</p>
-      {{end}}
-      {{if .CanAssignTeacher}}
-      <form class="inline-form add-form" method="post" action="/groups/{{.GroupID}}/teachers">
-        <input class="input" name="username" placeholder="输入教师账号" maxlength="50" required>
-        <button class="btn-ghost" type="submit">设为组教师</button>
-      </form>
-      {{end}}
-
-      <div class="card-foot">
-        <button class="btn-ghost" type="button" data-close-group-edit>取消</button>
-        <button class="btn-primary" type="submit" form="group-edit-rename-form">保存</button>
-      </div>
+      {{template "group-editor" .}}
     </div>
   </div>
 </div>

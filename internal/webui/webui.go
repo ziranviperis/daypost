@@ -31,6 +31,13 @@ func New() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解析布局模板失败: %w", err)
 	}
+	partials, err := files.ReadFile("templates/group_editor.html")
+	if err != nil {
+		return nil, fmt.Errorf("读取公共模板失败: %w", err)
+	}
+	if _, err := base.Parse(string(partials)); err != nil {
+		return nil, fmt.Errorf("解析公共模板失败: %w", err)
+	}
 
 	bundle := &Bundle{pages: map[string]*template.Template{}}
 	for _, name := range pageNames {
