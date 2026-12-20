@@ -3,7 +3,11 @@
 # 纯 Go 实现（modernc.org/sqlite 不需要 CGO），因此可以静态编译进 distroless，
 # 镜像小、无 shell、无包管理器，攻击面最低。
 
-FROM golang:1.26-alpine AS build
+# 基础镜像可通过 build-arg 覆盖（国内网络可换成镜像加速地址）
+ARG GO_IMAGE=golang:1.26-alpine
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
+
+FROM ${GO_IMAGE} AS build
 
 WORKDIR /src
 
@@ -19,7 +23,7 @@ RUN go build -trimpath -tags 'osusergo netgo' \
     -ldflags "-s -w -X main.version=${VERSION}" \
     -o /out/daypost ./cmd/server
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM ${RUNTIME_IMAGE}
 
 WORKDIR /app
 

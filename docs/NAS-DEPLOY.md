@@ -8,8 +8,9 @@
 | 服务部署目录 | `/vol3/apps/daypost` |
 | 数据持久化目录 | `/vol3/apps/daypost-data` |
 | 备份目录 | `/vol3/apps/daypost-backups` |
-| NAS 局域网 IP | `172.16.181.190` |
-| 对外端口 | `8080` |
+| NAS 宿主机 IP / 网卡 | `172.16.181.180` / `ens1f0` |
+| 容器独立局域网 IP（macvlan） | `172.16.181.190` |
+| 容器端口 | `8080` |
 | 访问地址 | `http://172.16.181.190:8080` |
 
 > 约定：标有 `sudo` 的命令需要 root 权限；如果部署账号不能 sudo，请让管理员先完成一次目录初始化和权限设置。
@@ -18,7 +19,7 @@
 ## 架构要点
 
 - 单容器运行，镜像内是静态编译的 Go 程序（distroless，`nonroot` UID 为 `65532`，镜像内没有 shell）。
-- 容器只监听 `8080`，通过 Docker bridge 把端口映射到 NAS 宿主机。
+- NAS 宿主机 IP 是 `172.16.181.180`；服务通过 macvlan 桥接到独立局域网 IP `172.16.181.190`（网卡 `ens1f0`），不使用宿主机端口映射。宿主机本身默认访问不到 `.190`，这是 macvlan 的正常现象；从同一局域网的其他机器访问 `http://172.16.181.190:8080`。
 - `/app/data` 绑定挂载到宿主机独立的 `/vol3/apps/daypost-data`，里面包含：
   - `daypost.db`、`daypost.db-wal`、`daypost.db-shm`（SQLite，WAL 模式）
   - `reports/`（报告 Markdown 与历史版本）
@@ -35,14 +36,15 @@
 uname -m                       # 记录架构：x86_64 或 aarch64
 docker version
 docker compose version
-ss -lntp | grep ':8080' || true
+ip -4 addr show
 df -h /vol3
 ```
 
 要求：
 
-- Docker Engine 正常运行，`docker compose` 子命令可用（v1 的 `docker-compose` 请自行替换命令）。
-- 8080 端口未被占用；如果占用，可以改 `.env` 里的 `DAYPOST_PORT`。
+- Docker Engine 正常运行，`docker compose` 子命令可用（需 v2.24+，macvlan 覆盖文件里的 `!reset` 依赖该版本；本文环境为 v2.40）。
+- 确认 `172.16.181.190` 没有被局域网内其他设备占用，且路由器/DHCP 不会把这个地址分给别的机器。
+- 确认宿主机上网卡名称（本文为 `ens1f0`），macvlan 的 `parent` 要与它一致。
 - `/vol3` 有足够空间存放数据库、报告和备份。
 
 ---
@@ -82,7 +84,7 @@ git clone <仓库地址> .
 
 ```bash
 git archive --format=tar.gz -o daypost-src-<版本>.tar.gz HEAD
-scp daypost-src-<版本>.tar.gz deploy@172.16.181.190:/vol3/apps/daypost/
+scp daypost-src-<版本>.tar.gz deploy@172.16.181.180:/vol3/apps/daypost/
 ```
 
 在 NAS 执行：
@@ -119,6 +121,10 @@ DAYPOST_BIND_IP=172.16.181.190
 DAYPOST_PORT=8080
 DAYPOST_DATA_PATH=/vol3/apps/daypost-data
 
+# 基础镜像来源（国内网络拉 Docker Hub 不畅时使用镜像加速；本 NAS 使用 docker.1ms.run）
+DAYPOST_GO_IMAGE=docker.1ms.run/library/golang:1.26-alpine
+DAYPOST_RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
+
 # 容器内配置
 DAYPOST_TIMEZONE=Asia/Shanghai
 DAYPOST_SESSION_TTL=168h
@@ -137,12 +143,44 @@ DAYPOST_TRUST_PROXY=
 
 说明：
 
-- `DAYPOST_BIND_IP`、`DAYPOST_PORT`、`DAYPOST_DATA_PATH` 只影响 Docker Compose 的端口映射和数据卷挂载。
+- `DAYPOST_BIND_IP`、`DAYPOST_PORT`、`DAYPOST_DATA_PATH` 只影响 Docker Compose 的端口映射和数据卷挂载；本 NAS 用 macvlan 后端口映射会在 `docker-compose.override.yml` 里清空，`DAYPOST_BIND_IP`/`DAYPOST_PORT` 仅作为未用 macvlan 时的备用配置保留。
 - 容器内 `DAYPOST_LISTEN`、`DAYPOST_DATA_DIR`、`DAYPOST_DB_PATH` 已由 `docker-compose.yml` 固定为 `:8080`、`/app/data`、`/app/data/daypost.db`，无需修改。
 - `DAYPOST_ADMIN_PASSWORD` 只在数据库里一个用户都没有时使用，首次成功启动后即使保留也不会重置密码；但建议马上把值清空并保存 `.env`。
 - 不要使用 `DAYPOST_DEBUG=1`，它会切到内存数据库并创建演示账号。
 
-### 1.4 确认 Compose 配置
+### 1.4 配置 macvlan 桥接（本 NAS 实际环境）
+
+在 `docker-compose.override.yml` 里给容器分配独立局域网 IP `172.16.181.190`，并清空默认的宿主机端口映射：
+
+```bash
+cd /vol3/apps/daypost
+cat > docker-compose.override.yml <<'EOF'
+services:
+  daypost:
+    ports: !reset []
+    networks:
+      daypost_net:
+        ipv4_address: 172.16.181.190
+networks:
+  daypost_net:
+    driver: macvlan
+    driver_opts:
+      parent: ens1f0
+    ipam:
+      config:
+        - subnet: 172.16.181.0/24
+          gateway: 172.16.181.254
+EOF
+```
+
+说明：
+
+- `docker-compose.override.yml` 是 NAS 本地配置，不进 git；以后同步代码时不要删除它。
+- `parent` 必须与 NAS 实际网卡名一致（用 `ip -4 addr show` 确认）；`gateway` 为局域网网关 `172.16.181.254`。
+- Compose 会在第一次 `up` 时自动创建 `daypost_daypost_net` 这个 macvlan 网络，不需要手动 `docker network create`。
+- 容器上的 `ports: !reset []` 需要 Compose v2.24+；如果 NAS 的 Compose 版本较旧，不要使用 `!reset`，改为把基础 `docker-compose.yml` 里的 `ports` 段落注释/删除。
+
+### 1.5 确认 Compose 配置
 
 ```bash
 cd /vol3/apps/daypost
@@ -151,12 +189,14 @@ docker compose config
 
 重点确认输出里：
 
-- `published: "8080"`、`host_ip: 172.16.181.190`
+- `networks.daypost_net` 的 `driver` 是 `macvlan`，`parent: ens1f0`，`subnet: 172.16.181.0/24`
+- 服务 `networks.daypost_net.ipv4_address` 是 `172.16.181.190`
+- 没有发布 `ports`（macvlan 模式不需要端口映射）
 - 数据卷的 `source` 是 `/vol3/apps/daypost-data`，`target` 是 `/app/data`
 
 确认无误后继续。
 
-### 1.5 构建并启动
+### 1.6 构建并启动
 
 **在线构建（NAS 可以访问 Docker Hub 和 Go 模块代理时）：**
 
@@ -168,12 +208,14 @@ docker compose up -d
 
 **离线构建（NAS 访问不了外网时）：**
 
+在线构建时如果 NAS 拉取 `golang:1.26-alpine` 超时，`.env` 里的 `DAYPOST_GO_IMAGE=docker.1ms.run/library/golang:1.26-alpine` 会自动把构建阶段切到镜像加速源；`gcr.io` 在当前 NAS 可直连，运行阶段保持默认。
+
 在开发机（架构必须与 NAS 一致，例如都是 `x86_64`/`amd64`）执行：
 
 ```bash
 docker build --platform linux/amd64 -t daypost:1.0.0 .
 docker save daypost:1.0.0 | gzip > daypost-1.0.0.tar.gz
-scp daypost-1.0.0.tar.gz deploy@172.16.181.190:/vol3/apps/daypost/
+scp daypost-1.0.0.tar.gz deploy@172.16.181.180:/vol3/apps/daypost/
 ```
 
 如果 NAS 是 ARM（`uname -m` 为 `aarch64`），把 `--platform` 改成 `linux/arm64`。
@@ -187,23 +229,29 @@ docker load -i daypost-1.0.0.tar.gz
 docker compose up -d --no-build
 ```
 
-### 1.6 启动确认
+### 1.7 启动确认
+
+在 NAS 上：
 
 ```bash
 cd /vol3/apps/daypost
 docker compose ps
 docker compose logs --tail=100
+```
+
+从同一局域网的另一台电脑（不是 NAS 本机）验证：
+
+```bash
 curl -fsS http://172.16.181.190:8080/healthz
 ```
 
 期望结果：
 
-- `docker compose ps` 显示容器为 `running`，健康检查变为 `healthy`（首次启动最多等 30 秒）。
-- 健康检查返回类似：`{"status":"ok","version":"1.0.0"}`。
-- 如果端口只绑定在 `172.16.181.190`，在 NAS 本机请用该 IP 访问，不要用 `127.0.0.1`。
-- 如果局域网其他机器打不开：检查 NAS 防火墙是否放行 8080，以及从 NAS 本机 `curl http://172.16.181.190:8080/healthz` 是否正常。
+- `docker compose ps` 显示容器为 `running`，健康检查变为 `healthy`（首次启动最多等 30 秒；健康检查是在容器内部访问 `127.0.0.1:8080`，不受 macvlan 隔离影响）。
+- 另一台局域网电脑访问 `http://172.16.181.190:8080/healthz` 返回类似：`{"status":"ok","version":"1.0.0"}`。
+- 在 NAS 本机 `curl http://172.16.181.190:8080` 不通是 macvlan 的正常现象，不代表服务异常；如果局域网其他机器也打不开，检查 `.190` 是否被占用、交换机/路由器 ARP、宿主机防火墙和 macvlan 父网卡名。
 
-### 1.7 首次登录与收尾
+### 1.8 首次登录与收尾
 
 浏览器打开 `http://172.16.181.190:8080`：
 
@@ -414,8 +462,9 @@ curl -fsS http://172.16.181.190:8080/healthz
 | --- | --- |
 | 容器反复重启、日志报权限错误 | 检查数据目录属主：`ls -ln /vol3/apps/daypost-data`，应为 `65532:65532`；重新执行 `sudo chown -R 65532:65532 /vol3/apps/daypost-data` |
 | 启动报端口占用 / `address already in use` | `ss -lntp \| grep ':8080'`，停掉冲突进程或修改 `.env` 的 `DAYPOST_PORT` 后 `docker compose up -d` |
-| 启动报 `cannot assign requested address` / 端口绑定失败 | `DAYPOST_BIND_IP` 不是当前 NAS 网卡 IP；用 `ip -4 addr show` 确认后修改 `.env` |
-| 局域网访问不了 | `docker compose ps` 看端口映射；`curl http://172.16.181.190:8080/healthz` 在 NAS 本机测；检查防火墙、NAS IP 是否变化 |
+| 启动报 `address already in use` / `failed to allocate gateway` / IP 冲突 | 确认 `172.16.181.190` 未被局域网其他设备占用；确认 `ens1f0` 网卡存在且是 `172.16.181.180` 所在网卡；`docker compose config` 检查 override 是否生效 |
+| 局域网访问不了 `.190` | 先在另一台局域网机器测 `ping 172.16.181.190` 和 `curl http://172.16.181.190:8080/healthz`；在 NAS 本机不通是 macvlan 正常现象；检查 `.env`、override、`docker compose ps` 是否 healthy |
+| 容器启动报 `permission denied` 访问 `/app/data/daypost.db` | 数据目录属主必须是 `65532:65532`：`sudo chown -R 65532:65532 /vol3/apps/daypost-data` |
 | 健康检查一直 unhealthy | `docker compose logs --tail=200`；检查数据目录权限、磁盘空间 `df -h /vol3` |
 | 忘了超级管理员密码 | `docker compose exec daypost /app/daypost user list` 确认账号；`docker compose exec daypost /app/daypost user passwd --username admin` 重置（会生成随机新密码并打印一次） |
 | 登录后马上掉登录 / Cookie 不生效 | 纯 HTTP 时 `DAYPOST_SECURE_COOKIE` 必须为空；只有 HTTPS 反代后才设 `1`；反代后把 `DAYPOST_TRUST_PROXY=1` |
@@ -442,10 +491,12 @@ curl -fsS http://172.16.181.190:8080/healthz
 
 | 变量 | 作用 | 建议值 |
 | --- | --- | --- |
-| `DAYPOST_BIND_IP` | 宿主机端口监听的 IP | NAS 局域网 IP，如 `172.16.181.190` |
-| `DAYPOST_PORT` | 宿主机映射端口 | `8080` |
+| `DAYPOST_BIND_IP` | 宿主机端口监听的 IP（macvlan override 下不使用） | `172.16.181.190` |
+| `DAYPOST_PORT` | 宿主机映射端口（macvlan override 下不使用） | `8080` |
 | `DAYPOST_DATA_PATH` | 宿主机数据目录 | `/vol3/apps/daypost-data` |
 | `DAYPOST_VERSION` | 镜像 tag / 版本号 | 每次发布使用明确版本号 |
+| `DAYPOST_GO_IMAGE` | 构建阶段 Go 镜像 | `docker.1ms.run/library/golang:1.26-alpine` |
+| `DAYPOST_RUNTIME_IMAGE` | 运行阶段基础镜像 | `gcr.io/distroless/static-debian12:nonroot` |
 | `DAYPOST_ADMIN_USER` | 初始超级管理员账号 | `admin` |
 | `DAYPOST_ADMIN_PASSWORD` | 首次初始化超级管理员密码 | 首启前填写，成功后清空 |
 | `DAYPOST_TIMEZONE` | 业务时区 | `Asia/Shanghai` |
