@@ -895,7 +895,6 @@
   var groupPickerList = document.getElementById('group-picker-list');
   var groupPickerChecks = groupPickerList ? groupPickerList.querySelectorAll('.group-picker-check') : [];
   var groupPickerMode = document.getElementById('group-picker-mode');
-  var groupPickerSub = document.getElementById('group-picker-sub');
   var groupPickerAllRow = document.getElementById('group-picker-all-row');
   var groupPickerSearch = groupPickerModal ? groupPickerModal.querySelector('[data-picker-search]') : null;
   var pickerTarget = null;
@@ -944,7 +943,6 @@
     });
     if (groupPickerSearch) groupPickerSearch.value = '';
     if (groupPickerMode) groupPickerMode.textContent = target.allowMulti ? '所属组（可多选）' : '所属组（单选）';
-    if (groupPickerSub) groupPickerSub.textContent = target.allowMulti ? '可选择多个组' : '只能选择一个组';
     if (groupPickerAllRow) groupPickerAllRow.hidden = !target.allowMulti;
     groupPickerModal.hidden = false;
     document.body.style.overflow = 'hidden';
