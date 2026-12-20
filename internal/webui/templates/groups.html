@@ -9,16 +9,9 @@
       <h1 class="card-title">组管理</h1>
       <p class="card-sub">管理班级分组与成员</p>
     </div>
-    {{if .CanCreate}}<button class="btn-primary head-action" type="button" id="new-group-toggle">＋ 新建组</button>{{end}}
+    {{if .CanCreate}}<button class="btn-primary head-action" type="button" data-modal-open="new-group-modal">＋ 新建组</button>{{end}}
   </header>
   <div class="card-body">
-    {{if .CanCreate}}
-    <form method="post" action="/groups" class="inline-form new-group-form" id="new-group-form" hidden>
-      <input class="input" name="name" placeholder="输入新组名称" maxlength="50" required>
-      <button class="btn-ghost" type="submit">保存</button>
-    </form>
-    {{end}}
-
     <div class="groups-layout">
       <aside class="group-side">
         {{range .Groups}}
@@ -30,7 +23,7 @@
         <p class="muted">还没有组</p>
         {{end}}
         {{if .CanCreate}}
-        <button class="group-side-add" type="button" id="new-group-toggle-2">＋ 新建组</button>
+        <button class="group-side-add" type="button" data-modal-open="new-group-modal">＋ 新建组</button>
         {{end}}
       </aside>
 
@@ -68,6 +61,32 @@
     </div>
   </div>
 </section>
+
+{{if .CanCreate}}
+<div class="modal-backdrop" id="new-group-modal" hidden>
+  <div class="modal modal--sm" role="dialog" aria-modal="true" aria-labelledby="new-group-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="new-group-title">新建组</div>
+        <div class="modal-sub">创建一个新的学生分组</div>
+      </div>
+      <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <form class="auth-form settings-form" method="post" action="/groups">
+        <div class="auth-row">
+          <label for="new-group-name">组名</label>
+          <input class="input" id="new-group-name" name="name" maxlength="50" required>
+        </div>
+        <div class="card-foot">
+          <button class="btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn-primary" type="submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}
 
 {{with .Edit}}
 <div class="modal-backdrop" id="group-edit-backdrop" hidden>

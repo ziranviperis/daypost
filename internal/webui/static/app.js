@@ -864,21 +864,27 @@
       });
     });
   }
-  var addUserToggle = document.getElementById('add-user-toggle');
   var addUserForm = document.getElementById('add-user-form');
-  if (addUserToggle && addUserForm) {
-    addUserToggle.addEventListener('click', function () {
-      addUserForm.hidden = !addUserForm.hidden;
-    });
-  }
-  var importUserToggle = document.getElementById('import-user-toggle');
-  var importUserForm = document.getElementById('import-user-form');
-  var importUserHint = document.getElementById('import-user-hint');
-  if (importUserToggle && importUserForm) {
-    importUserToggle.addEventListener('click', function () {
-      importUserForm.hidden = !importUserForm.hidden;
-      if (importUserHint) importUserHint.hidden = importUserForm.hidden;
-    });
+  if (addUserForm) {
+    var addUserRole = addUserForm.querySelector('select[name=role]');
+    var addUserGroup = addUserForm.querySelector('select[name=group]');
+    var syncAddGroup = function () {
+      if (!addUserRole || !addUserGroup) return;
+      var first = addUserGroup.options[0];
+      if (addUserRole.value === 'teacher') {
+        if (first) { first.disabled = true; first.hidden = true; }
+        if (addUserGroup.value === '0') addUserGroup.value = '';
+        addUserGroup.required = true;
+      } else {
+        if (first) { first.disabled = false; first.hidden = false; }
+        if (addUserGroup.value === '') addUserGroup.value = '0';
+        addUserGroup.required = false;
+      }
+    };
+    if (addUserRole) {
+      addUserRole.addEventListener('change', syncAddGroup);
+      syncAddGroup();
+    }
   }
 
   // 批量选择
@@ -975,23 +981,6 @@
     });
   }
 
-  // 组管理：新建组表单展开
-  var groupForm = document.getElementById('new-group-form');
-  if (groupForm) {
-    ['new-group-toggle', 'new-group-toggle-2'].forEach(function (id) {
-      var btn = document.getElementById(id);
-      if (btn) {
-        btn.addEventListener('click', function () {
-          groupForm.hidden = !groupForm.hidden;
-          if (!groupForm.hidden) {
-            var input = groupForm.querySelector('input');
-            if (input) input.focus();
-          }
-        });
-      }
-    });
-  }
-
   // 组管理：编辑分组以居中弹窗打开，不替换现有卡片
   var groupEditBackdrop = document.getElementById('group-edit-backdrop');
   if (groupEditBackdrop) {
@@ -1023,6 +1012,51 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeGroupEdit();
+    });
+  }
+
+  // 通用悬浮弹窗：添加用户、导入学生、新建组
+  var genericModals = Array.prototype.slice.call(document.querySelectorAll('.modal-backdrop')).filter(function (modal) {
+    return modal.id !== 'member-edit-backdrop' && modal.id !== 'group-edit-backdrop' && modal.id !== 'modal-backdrop';
+  });
+  if (genericModals.length) {
+    var genericTrigger = null;
+    var closeGeneric = function (modal) {
+      if (!modal || modal.hidden) return;
+      modal.hidden = true;
+      var anyOpen = Array.prototype.some.call(document.querySelectorAll('.modal-backdrop'), function (item) {
+        return !item.hidden;
+      });
+      if (!anyOpen) document.body.style.overflow = '';
+      if (genericTrigger && genericTrigger.focus) genericTrigger.focus();
+    };
+    var openGeneric = function (modal, trigger) {
+      if (!modal) return;
+      genericTrigger = trigger || null;
+      modal.hidden = false;
+      document.body.style.overflow = 'hidden';
+      var field = modal.querySelector('input:not([type=hidden]), select, textarea') || modal.querySelector('button');
+      if (field) field.focus();
+    };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-modal-open]'), function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        openGeneric(document.getElementById(btn.getAttribute('data-modal-open')), btn);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-modal-close]'), function (btn) {
+      btn.addEventListener('click', function () {
+        closeGeneric(btn.closest('.modal-backdrop'));
+      });
+    });
+    genericModals.forEach(function (modal) {
+      modal.addEventListener('click', function (e) {
+        if (e.target === modal) closeGeneric(modal);
+      });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      genericModals.forEach(function (modal) { closeGeneric(modal); });
     });
   }
 })();

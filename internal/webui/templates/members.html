@@ -9,8 +9,8 @@
       <p class="card-sub">管理用户、身份与权限</p>
     </div>
     <div class="head-actions">
-      <button class="btn-ghost head-btn" type="button" id="import-user-toggle">导入学生</button>
-      <button class="btn-primary head-btn" type="button" id="add-user-toggle">＋ 添加用户</button>
+      <button class="btn-ghost head-btn" type="button" data-modal-open="import-user-modal">导入学生</button>
+      <button class="btn-primary head-btn" type="button" data-modal-open="add-user-modal">＋ 添加用户</button>
     </div>
   </header>
   <div class="card-body">
@@ -38,33 +38,6 @@
       </div>
       {{end}}
     </div>
-
-    <form class="inline-form new-user-form" id="add-user-form" method="post" action="/members" hidden autocomplete="off">
-      <input class="input" name="username" placeholder="用户名" maxlength="50" required>
-      <input class="input" name="display_name" placeholder="显示名" maxlength="50">
-      <input class="input" name="password" type="password" placeholder="初始密码" required autocomplete="new-password">
-      <select class="input select-input" name="role" aria-label="基础身份">
-        <option value="student">学生</option><option value="teacher">教师</option>
-      </select>
-      <select class="input select-input" name="group" aria-label="所属组">
-        <option value="0">未分组</option>
-        {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-      </select>
-      <label class="check-inline"><input type="checkbox" name="is_admin" value="1">管理员身份</label>
-      <button class="btn-ghost" type="submit">保存</button>
-    </form>
-
-    <form class="inline-form import-user-form" id="import-user-form" method="post" action="/members/import" enctype="multipart/form-data" hidden>
-      <input class="input file-input" type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required aria-label="选择 Excel 文件">
-      <select class="input select-input" name="group" aria-label="默认所属组">
-        <option value="0">未分组</option>
-        {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-      </select>
-      <input class="input" name="default_password" placeholder="默认初始密码" maxlength="100" autocomplete="off">
-      <button class="btn-ghost" type="submit">导入学生</button>
-      <a class="link-strong import-template-link" href="/members/import/template">下载 Excel 模板</a>
-    </form>
-    <p class="form-hint import-hint" id="import-user-hint" hidden>Excel 第一行需为表头：用户名、姓名、初始密码、组别。姓名、初始密码、组别可留空；密码留空时使用上方默认初始密码，组别留空时使用上方默认所属组。</p>
 
     <div class="detail-head">
       <div class="detail-title">用户列表</div>
@@ -131,6 +104,94 @@
     <div class="detail-foot">共 {{len .Rows}} 名用户</div>
   </div>
 </section>
+
+<div class="modal-backdrop" id="add-user-modal" hidden>
+  <div class="modal modal--md" role="dialog" aria-modal="true" aria-labelledby="add-user-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="add-user-title">添加用户</div>
+        <div class="modal-sub">创建学生或教师账号</div>
+      </div>
+      <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <form class="auth-form settings-form" id="add-user-form" method="post" action="/members" autocomplete="off">
+        <div class="auth-row">
+          <label for="add-user-username">用户名</label>
+          <input class="input" id="add-user-username" name="username" maxlength="50" required autocomplete="off">
+        </div>
+        <div class="auth-row">
+          <label for="add-user-display">显示名</label>
+          <input class="input" id="add-user-display" name="display_name" maxlength="50">
+        </div>
+        <div class="auth-row">
+          <label for="add-user-password">初始密码</label>
+          <input class="input" id="add-user-password" name="password" type="password" required autocomplete="new-password">
+        </div>
+        <div class="auth-row">
+          <label for="add-user-role">基础身份</label>
+          <select class="input select-input" id="add-user-role" name="role">
+            <option value="student">学生</option>
+            <option value="teacher">教师</option>
+          </select>
+        </div>
+        <div class="auth-row">
+          <label for="add-user-group">所属组</label>
+          <select class="input select-input" id="add-user-group" name="group">
+            <option value="0">未分组</option>
+            {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
+        </div>
+        <div class="auth-row">
+          <label class="check-inline"><input type="checkbox" name="is_admin" value="1">管理员身份</label>
+        </div>
+        <div class="card-foot">
+          <button class="btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn-primary" type="submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="import-user-modal" hidden>
+  <div class="modal modal--md" role="dialog" aria-modal="true" aria-labelledby="import-user-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="import-user-title">导入学生</div>
+        <div class="modal-sub">使用 Excel 批量创建学生账号</div>
+      </div>
+      <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <form class="auth-form settings-form" id="import-user-form" method="post" action="/members/import" enctype="multipart/form-data">
+        <div class="auth-row">
+          <label for="import-user-file">Excel 文件</label>
+          <input class="input file-input" id="import-user-file" type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+        </div>
+        <div class="auth-row">
+          <label for="import-user-group">默认所属组</label>
+          <select class="input select-input" id="import-user-group" name="group">
+            <option value="0">未分组</option>
+            {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
+        </div>
+        <div class="auth-row">
+          <label for="import-user-password">默认初始密码</label>
+          <input class="input" id="import-user-password" name="default_password" maxlength="100" autocomplete="off">
+        </div>
+        <p class="form-hint">Excel 第一行需为表头：用户名、姓名、初始密码、组别。姓名、初始密码、组别可留空；密码留空时使用默认初始密码，组别留空时使用默认所属组。</p>
+        <div class="import-template-row">
+          <a class="link-strong" href="/members/import/template">下载 Excel 模板</a>
+        </div>
+        <div class="card-foot">
+          <button class="btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn-primary" type="submit">导入学生</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 
 <div class="modal-backdrop" id="member-edit-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="member-edit-title">
