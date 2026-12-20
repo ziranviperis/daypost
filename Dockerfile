@@ -32,8 +32,7 @@ FROM ${RUNTIME_IMAGE}
 WORKDIR /app
 
 COPY --from=build /out/daypost /app/daypost
-# 静态镜像不含时区数据库，漏掉这一行 TZ 会静默退回 UTC，「今天」就算错了
-COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
+# 时区数据库已由 time/tzdata 内嵌进二进制，无需再复制 /usr/share/zoneinfo
 
 ENV TZ=Asia/Shanghai \
     DAYPOST_LISTEN=:8080 \

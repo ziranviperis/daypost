@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// 内嵌时区数据库：运行镜像里没有 /usr/share/zoneinfo 也能解析 DAYPOST_TIMEZONE
+	_ "time/tzdata"
 
 	"daypost/internal/auth"
 	"daypost/internal/clock"
