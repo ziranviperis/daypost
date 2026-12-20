@@ -54,7 +54,6 @@ type heatCell struct {
 	URL      string
 	Level    int
 	Status   string // 悬停提示的第二行：未提交 / 已提交 · 待评审 / 已提交 · 评分 92
-	Fade     string // 超过半年的旧列，渐变淡出的样式类
 	Empty    bool
 	Selected bool
 }
@@ -96,8 +95,8 @@ type homeData struct {
 }
 
 // 热力图最多渲染 heatWeeks 列（56 周 ≈ 一年），单元格宽度固定；
-// 前端会按卡片宽度自动保留最近放得下的列，复用时不需再指定列数或列宽。
-// 26 周 = 半年；更早的列用 Fade 类渐变淡出。
+// 前端按卡片宽度自动保留最近放得下的列，并在最左侧约一个半月的列上做淡出。
+// 26 周 = 半年。
 const (
 	heatWeeks     = 56
 	heatHalfWeeks = 26 // 「近半年」
@@ -189,7 +188,6 @@ func (d Deps) fillHeatmap(r *http.Request, data *homeData, user *domain.User, to
 	cells := make([]heatCell, 0, heatWeeks*7)
 	count := 0 // 只统计「近半年」内的提交
 	for w := 0; w < heatWeeks; w++ {
-		fade := fadeClassForColumn(w)
 		for wd := 0; wd < 7; wd++ {
 			day := start.AddDate(0, 0, w*7+wd)
 			ds := day.Format(domain.DateLayout)
@@ -202,7 +200,6 @@ func (d Deps) fillHeatmap(r *http.Request, data *homeData, user *domain.User, to
 				URL:      "/?d=" + ds,
 				Level:    heatLevelNone,
 				Status:   "未提交",
-				Fade:     fade,
 				Selected: ds == selected,
 			}
 			if submitted[ds] {
@@ -267,20 +264,6 @@ func buildMonthLabels(start time.Time, loc *time.Location) []string {
 		w = end
 	}
 	return months
-}
-
-// fadeClassForColumn 返回某一列（0 = 最早）的渐变淡出类名；
-// 最近 heatHalfWeeks 列不淡出，更早的列越靠左越淡。
-func fadeClassForColumn(column int) string {
-	age := heatWeeks - 1 - column // 离今天有多少周
-	beyond := age - (heatHalfWeeks - 1)
-	if beyond <= 0 {
-		return ""
-	}
-	if beyond > 10 {
-		beyond = 10
-	}
-	return fmt.Sprintf("fade-%d", beyond)
 }
 
 // fillStatus 算出热力图下方状态栏的日期、状态标签、提示语与操作按钮。

@@ -182,7 +182,6 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 
 	cells := make([]heatCell, 0, heatWeeks*7)
 	for w := 0; w < heatWeeks; w++ {
-		fade := fadeClassForColumn(w)
 		for wd := 0; wd < 7; wd++ {
 			day := start.AddDate(0, 0, w*7+wd)
 			ds := day.Format(domain.DateLayout)
@@ -195,7 +194,6 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 				URL:      "/?d=" + ds,
 				Level:    heatLevelNone,
 				Status:   "未提交",
-				Fade:     fade,
 				Selected: ds == date,
 			}
 			if data.StudentTotal > 0 {

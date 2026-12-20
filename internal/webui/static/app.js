@@ -957,8 +957,15 @@
 (function () {
   var COL_PITCH = 15; // 12px 单元格 + 3px 列间距
   var GUTTER = 31; // 24px 星期标签列 + 7px 间距
+  var FADE_WEEKS = 7; // 可见区域最左侧约一个半月的淡出过渡
+  var FADE_CLASSES = ['fade-1', 'fade-2', 'fade-3', 'fade-4', 'fade-5', 'fade-6', 'fade-7'];
   var scrolls = document.querySelectorAll('.hm-scroll');
   if (!scrolls.length) return;
+
+  function setFade(cell, level) {
+    for (var k = 0; k < FADE_CLASSES.length; k++) cell.classList.remove(FADE_CLASSES[k]);
+    if (level > 0) cell.classList.add('fade-' + level);
+  }
 
   function layout(scroll) {
     var grid = scroll.querySelector('.hm-grid');
@@ -975,9 +982,13 @@
     var hiddenCols = total - visible;
     for (var c = 0; c < total; c++) {
       var hide = c < hiddenCols;
+      var pos = c - hiddenCols;
+      var fadeLevel = !hide && pos < FADE_WEEKS ? FADE_WEEKS - pos : 0;
       for (var r = 0; r < 7; r++) {
         var cell = cells[c * 7 + r];
-        if (cell) cell.hidden = hide;
+        if (!cell) continue;
+        cell.hidden = hide;
+        setFade(cell, fadeLevel);
       }
     }
     for (var i = 0; i < labels.length; i++) {

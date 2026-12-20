@@ -233,17 +233,14 @@ textarea.tall{min-height:84px}
 .hm-cell.lv4{background:var(--hm-4)}
 .hm-cell.lv5{background:var(--hm-5)}
 .hm-cell.lv6{background:var(--hm-6)}
-/* 超过「近半年」的旧列，越靠左越淡 */
-.hm-cell.fade-1{opacity:.88}
-.hm-cell.fade-2{opacity:.78}
-.hm-cell.fade-3{opacity:.68}
-.hm-cell.fade-4{opacity:.58}
-.hm-cell.fade-5{opacity:.48}
-.hm-cell.fade-6{opacity:.4}
-.hm-cell.fade-7{opacity:.32}
-.hm-cell.fade-8{opacity:.25}
-.hm-cell.fade-9{opacity:.2}
-.hm-cell.fade-10{opacity:.15}
+/* 可见区域最左侧约一个半月的旧列，越靠左越淡 */
+.hm-cell.fade-1{opacity:.85}
+.hm-cell.fade-2{opacity:.72}
+.hm-cell.fade-3{opacity:.6}
+.hm-cell.fade-4{opacity:.48}
+.hm-cell.fade-5{opacity:.36}
+.hm-cell.fade-6{opacity:.25}
+.hm-cell.fade-7{opacity:.15}
 a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px}
 .hm-cell.is-selected{outline:2px solid var(--accent);outline-offset:1px;position:relative;z-index:1}
 .hm-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
