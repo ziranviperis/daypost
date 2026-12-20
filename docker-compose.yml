@@ -8,7 +8,8 @@ services:
     container_name: daypost
     restart: unless-stopped
     ports:
-      - "${DAYPOST_PORT:-8080}:8080"
+      # 默认监听所有网卡；NAS 可在 .env 里把 DAYPOST_BIND_IP 设为 NAS 的局域网 IP
+      - "${DAYPOST_BIND_IP:-0.0.0.0}:${DAYPOST_PORT:-8080}:8080"
     env_file:
       - .env
     environment:
@@ -18,8 +19,9 @@ services:
       DAYPOST_DATA_DIR: "/app/data"
       DAYPOST_DB_PATH: "/app/data/daypost.db"
     volumes:
-      # 必须落在 NAS 的持久卷上，否则容器重建会丢数据
-      - ./data:/app/data
+      # 数据目录独立于代码目录，更新服务时不受影响。
+      # NAS 上请在 .env 里把 DAYPOST_DATA_PATH 设为类似 /vol3/apps/daypost-data
+      - "${DAYPOST_DATA_PATH:-./data}:/app/data"
     healthcheck:
       test: ["CMD", "/app/daypost", "healthcheck"]
       interval: 30s
