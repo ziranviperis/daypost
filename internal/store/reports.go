@@ -36,6 +36,29 @@ func (s *Store) ReportByUserDate(ctx context.Context, userID int64, date string)
 	return &report, nil
 }
 
+// ReportDatesForUser 返回某用户全部报告的日期（用于删除用户时清理磁盘文件）。
+func (s *Store) ReportDatesForUser(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT report_date FROM reports WHERE user_id = ? ORDER BY report_date`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("读取用户报告日期失败: %w", err)
+	}
+	defer rows.Close()
+
+	var dates []string
+	for rows.Next() {
+		var date string
+		if err := rows.Scan(&date); err != nil {
+			return nil, fmt.Errorf("读取用户报告日期失败: %w", err)
+		}
+		dates = append(dates, date)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取用户报告日期失败: %w", err)
+	}
+	return dates, nil
+}
+
 // SubmittedDates 返回某用户在某闭区间 [from, to] 内已提交的日期（YYYY-MM-DD）。
 func (s *Store) SubmittedDates(ctx context.Context, userID int64, from, to string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `

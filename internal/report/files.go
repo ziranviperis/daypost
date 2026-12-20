@@ -95,6 +95,33 @@ func (f *Files) WriteFile(path string, content []byte) error {
 	return nil
 }
 
+// RemoveUserFiles 删除某用户的草稿与指定日期的报告文件（含历史版本）；不存在视为成功。
+func (f *Files) RemoveUserFiles(userID int64, dates []string) error {
+	if err := os.Remove(f.DraftPath(userID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("删除草稿文件失败: %w", err)
+	}
+	for _, date := range dates {
+		if len(date) < 10 {
+			continue
+		}
+		current := f.Path(userID, date)
+		if err := os.Remove(current); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("删除报告文件失败: %w", err)
+		}
+		pattern := filepath.Join(filepath.Dir(current), "history", fmt.Sprintf("%d-%s.v*.md", userID, date))
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			return fmt.Errorf("查找历史报告文件失败: %w", err)
+		}
+		for _, path := range matches {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("删除历史报告文件失败: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 // Archive 把当前版本移动到历史目录；源文件不存在时视为成功。
 func (f *Files) Archive(current, history string) error {
 	if err := os.MkdirAll(filepath.Dir(history), 0o750); err != nil {

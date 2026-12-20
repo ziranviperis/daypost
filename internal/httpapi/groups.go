@@ -192,6 +192,70 @@ func (d Deps) handleGroupEditPage(w http.ResponseWriter, r *http.Request, user *
 	d.renderPage(w, http.StatusOK, "groupedit", edit)
 }
 
+// handleGroupRename 修改组名（有组管理权限的用户可操作自己管理的组）。
+func (d Deps) handleGroupRename(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	group, err := d.Store.GroupByID(r.Context(), id)
+	if err != nil {
+		d.Logger.Error("读取组失败", "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	if group == nil {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	if !d.canManageGroup(user, id) {
+		d.renderErrorPage(w, http.StatusForbidden, "没有权限管理这个组")
+		return
+	}
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" || len([]rune(name)) > 50 {
+		d.renderGroups(w, r, user, "组名不能为空且不超过 50 个字符", http.StatusBadRequest)
+		return
+	}
+	if err := d.Store.RenameGroup(r.Context(), id, name); err != nil {
+		d.Logger.Warn("重命名组失败", "group_id", id, "error", err)
+		d.renderGroups(w, r, user, "保存失败（组名可能已存在）", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/groups?g="+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+// handleGroupDelete 删除组（仅管理员）。
+func (d Deps) handleGroupDelete(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.HasPermission(domain.PermAdminUsers) {
+		d.renderErrorPage(w, http.StatusForbidden, "没有权限删除组")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	group, err := d.Store.GroupByID(r.Context(), id)
+	if err != nil {
+		d.Logger.Error("读取组失败", "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	if group == nil {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
+		return
+	}
+	if err := d.Store.DeleteGroup(r.Context(), id); err != nil {
+		d.Logger.Error("删除组失败", "group_id", id, "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	d.audit(r, user.ID, "admin.group.delete", "group", group.Name)
+	http.Redirect(w, r, "/groups", http.StatusSeeOther)
+}
+
 func (d Deps) handleGroupCreate(w http.ResponseWriter, r *http.Request, user *domain.User) {
 	if !user.HasPermission(domain.PermAdminUsers) {
 		d.renderErrorPage(w, http.StatusForbidden, "没有权限创建组")

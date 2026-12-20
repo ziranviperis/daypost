@@ -1,0 +1,440 @@
+package httpapi_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"html"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"daypost/internal/auth"
+	"daypost/internal/domain"
+	"daypost/internal/store"
+)
+
+func createAdminClient(t *testing.T, h *harness) *http.Client {
+	t.Helper()
+	hasher := auth.NewHasher()
+	hash, err := hasher.Hash(testPassword)
+	if err != nil {
+		t.Fatalf("计算管理员口令哈希失败: %v", err)
+	}
+	if _, err := h.store.CreateUser(context.Background(), store.CreateUserParams{
+		Username:     "admin",
+		DisplayName:  "管理员",
+		PasswordHash: hash,
+		PasswordAlgo: auth.Algorithm,
+		RoleCode:     domain.RoleAdmin,
+	}); err != nil {
+		t.Fatalf("创建管理员失败: %v", err)
+	}
+	client := h.client(t)
+	h.login(t, client, "admin")
+	return client
+}
+
+func createTestUser(t *testing.T, h *harness, username, displayName, role string, orgUnitID *int64) int64 {
+	t.Helper()
+	hasher := auth.NewHasher()
+	hash, err := hasher.Hash(testPassword)
+	if err != nil {
+		t.Fatalf("计算口令哈希失败: %v", err)
+	}
+	params := store.CreateUserParams{
+		Username:     username,
+		DisplayName:  displayName,
+		PasswordHash: hash,
+		PasswordAlgo: auth.Algorithm,
+		RoleCode:     role,
+		OrgUnitID:    orgUnitID,
+	}
+	if role == domain.RoleTeacher && orgUnitID != nil {
+		params.RoleGroupID = orgUnitID
+		params.OrgUnitID = nil
+	}
+	id, err := h.store.CreateUser(context.Background(), params)
+	if err != nil {
+		t.Fatalf("创建用户失败: %v", err)
+	}
+	return id
+}
+
+func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	ctx := context.Background()
+	groupID := h.createGroup(t, "A 组")
+
+	response, _ := h.postForm(t, admin, "/members", url.Values{
+		"username":     {"alice"},
+		"display_name": {"张三"},
+		"password":     {"alice-pass-1"},
+		"role":         {domain.RoleStudent},
+		"group":        {fmt.Sprint(groupID)},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("创建用户应成功，实际 %d", response.StatusCode)
+	}
+	alice, err := h.store.FindUserByUsername(ctx, "alice")
+	if err != nil || alice == nil {
+		t.Fatalf("读取新用户失败: %v", err)
+	}
+	if alice.OrgUnitID == nil || *alice.OrgUnitID != groupID {
+		t.Errorf("新学生应属于 A 组，实际 %+v", alice.OrgUnitID)
+	}
+
+	// 新用户可以用创建的密码登录
+	aliceClient := h.client(t)
+	response, _ = h.postForm(t, aliceClient, "/login", url.Values{
+		"username": {"alice"},
+		"password": {"alice-pass-1"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("新用户应能登录，实际 %d", response.StatusCode)
+	}
+
+	// 编辑资料、授予管理员身份、重置密码
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d", alice.ID), url.Values{
+		"display_name": {"李四"},
+		"role":         {domain.RoleStudent},
+		"group":        {fmt.Sprint(groupID)},
+		"status":       {domain.UserActive},
+		"is_admin":     {"1"},
+		"password":     {"alice-pass-2"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("更新用户应成功，实际 %d", response.StatusCode)
+	}
+	updated, err := h.store.UserByID(ctx, alice.ID)
+	if err != nil || updated == nil {
+		t.Fatalf("读取更新后用户失败: %v", err)
+	}
+	if updated.DisplayName != "李四" || !updated.HasRole(domain.RoleStudent) || !updated.HasRole(domain.RoleAdmin) {
+		t.Errorf("更新后用户资料/身份不正确: %+v", updated)
+	}
+	// 重置密码后旧会话失效
+	response, _ = h.get(t, aliceClient, "/")
+	if response.StatusCode != http.StatusSeeOther {
+		t.Errorf("重置密码后旧会话应失效，实际 %d", response.StatusCode)
+	}
+
+	// 禁用账号
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d", alice.ID), url.Values{
+		"display_name": {"李四"},
+		"role":         {domain.RoleStudent},
+		"group":        {fmt.Sprint(groupID)},
+		"status":       {domain.UserDisabled},
+		"is_admin":     {"1"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("禁用用户应成功，实际 %d", response.StatusCode)
+	}
+	disabledClient := h.client(t)
+	response, _ = h.postForm(t, disabledClient, "/login", url.Values{
+		"username": {"alice"},
+		"password": {"alice-pass-2"},
+	})
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("禁用用户不应能登录，实际 %d", response.StatusCode)
+	}
+
+	// 删除用户
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d/delete", alice.ID), url.Values{})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("删除用户应成功，实际 %d", response.StatusCode)
+	}
+	if gone, _ := h.store.FindUserByUsername(ctx, "alice"); gone != nil {
+		t.Error("删除后用户仍然存在")
+	}
+
+	// 超级管理员账号受保护
+	adminUser, _ := h.store.FindUserByUsername(ctx, "admin")
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d", adminUser.ID), url.Values{
+		"display_name": {"被改"},
+		"role":         {domain.RoleStudent},
+		"status":       {domain.UserActive},
+	})
+	if response.StatusCode == http.StatusSeeOther {
+		t.Error("超级管理员不应能通过成员管理修改")
+	}
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d/delete", adminUser.ID), url.Values{})
+	if response.StatusCode == http.StatusSeeOther {
+		t.Error("超级管理员不应能被删除")
+	}
+}
+
+func TestMemberBatchOperations(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	ctx := context.Background()
+	groupA := h.createGroup(t, "A 组")
+	groupB := h.createGroup(t, "B 组")
+	aID := createTestUser(t, h, "a1", "A 同学", domain.RoleStudent, &groupA)
+	bID := createTestUser(t, h, "b1", "B 同学", domain.RoleStudent, &groupB)
+	adminUser, _ := h.store.FindUserByUsername(ctx, "admin")
+
+	// 批量禁用（超级管理员被跳过）
+	response, _ := h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(aID), fmt.Sprint(bID), fmt.Sprint(adminUser.ID)},
+		"action": {"disable"},
+		"group":  {"-1"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("批量禁用应成功，实际 %d", response.StatusCode)
+	}
+	for _, id := range []int64{aID, bID} {
+		u, _ := h.store.UserByID(ctx, id)
+		if u.Status != domain.UserDisabled {
+			t.Errorf("用户 %d 应被禁用，实际 %s", id, u.Status)
+		}
+	}
+	if u, _ := h.store.UserByID(ctx, adminUser.ID); u.Status != domain.UserActive {
+		t.Error("超级管理员不应被批量禁用")
+	}
+
+	// 批量启用
+	_, _ = h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(aID), fmt.Sprint(bID)},
+		"action": {"enable"},
+		"group":  {"-1"},
+	})
+	if u, _ := h.store.UserByID(ctx, aID); u.Status != domain.UserActive {
+		t.Error("批量启用后应为 active")
+	}
+
+	// 批量设为学生并改到 A 组
+	_, _ = h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(bID)},
+		"action": {"role_student"},
+		"group":  {fmt.Sprint(groupA)},
+	})
+	if u, _ := h.store.UserByID(ctx, bID); u.OrgUnitID == nil || *u.OrgUnitID != groupA {
+		t.Errorf("批量改学生组失败: %+v", u.OrgUnitID)
+	}
+
+	// 批量设为教师（必须带目标组）
+	response, _ = h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(aID)},
+		"action": {"role_teacher"},
+		"group":  {"-1"},
+	})
+	if response.StatusCode != http.StatusBadRequest {
+		t.Errorf("批量设教师不带组应 400，实际 %d", response.StatusCode)
+	}
+	_, _ = h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(aID)},
+		"action": {"role_teacher"},
+		"group":  {fmt.Sprint(groupA)},
+	})
+	u, _ := h.store.UserByID(ctx, aID)
+	if !u.HasRole(domain.RoleTeacher) || u.HasRole(domain.RoleStudent) {
+		t.Errorf("批量设教师后角色不正确: %+v", u.Roles)
+	}
+	if u.OrgUnitID != nil {
+		t.Errorf("教师不应保留学生组: %+v", u.OrgUnitID)
+	}
+
+	// 批量授予/取消管理员身份（不影响基础身份）
+	_, _ = h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(aID)},
+		"action": {"grant_admin"},
+		"group":  {"-1"},
+	})
+	u, _ = h.store.UserByID(ctx, aID)
+	if !u.HasRole(domain.RoleAdmin) || !u.HasRole(domain.RoleTeacher) {
+		t.Errorf("授予管理员后应同时保留教师身份: %+v", u.Roles)
+	}
+	_, _ = h.postForm(t, admin, "/members/batch", url.Values{
+		"ids":    {fmt.Sprint(aID)},
+		"action": {"revoke_admin"},
+		"group":  {"-1"},
+	})
+	u, _ = h.store.UserByID(ctx, aID)
+	if u.HasRole(domain.RoleAdmin) || !u.HasRole(domain.RoleTeacher) {
+		t.Errorf("取消管理员后应只剩教师身份: %+v", u.Roles)
+	}
+}
+
+func buildSharedStringsXLSX(rows [][]string) ([]byte, error) {
+	col := func(i int) string {
+		s := ""
+		i++
+		for i > 0 {
+			i--
+			s = string(rune('A'+i%26)) + s
+			i /= 26
+		}
+		return s
+	}
+	var shared []string
+	index := map[string]int{}
+	idx := func(s string) int {
+		if i, ok := index[s]; ok {
+			return i
+		}
+		index[s] = len(shared)
+		shared = append(shared, s)
+		return index[s]
+	}
+	var sheetRows strings.Builder
+	for r, row := range rows {
+		sheetRows.WriteString(fmt.Sprintf(`<row r="%d">`, r+1))
+		for c, value := range row {
+			sheetRows.WriteString(fmt.Sprintf(`<c r="%s%d" t="s"><v>%d</v></c>`, col(c), r+1, idx(value)))
+		}
+		sheetRows.WriteString(`</row>`)
+	}
+	var sst strings.Builder
+	sst.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
+	for _, s := range shared {
+		sst.WriteString(`<si><t>` + html.EscapeString(s) + `</t></si>`)
+	}
+	sst.WriteString(`</sst>`)
+	sheet := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` + sheetRows.String() + `</sheetData></worksheet>`
+	files := map[string]string{
+		"[Content_Types].xml":        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`,
+		"_rels/.rels":                `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+		"xl/workbook.xml":            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="学生导入" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/sharedStrings.xml":       sst.String(),
+		"xl/worksheets/sheet1.xml":   sheet,
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func TestMemberImportExcel(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	ctx := context.Background()
+	groupA := h.createGroup(t, "A 组")
+	groupB := h.createGroup(t, "B 组")
+
+	xlsx, err := buildSharedStringsXLSX([][]string{
+		{"用户名", "姓名", "初始密码", "组别"},
+		{"imp1", "导入一", "imp-pass-1", "A 组"},
+		{"imp2", "导入二", "", "B 组"},
+		{"imp3", "导入三", "imp-pass-3", ""},
+		{"stu1", "重复", "x", "A 组"},
+		{"imp4", "坏组", "x", "不存在组"},
+	})
+	if err != nil {
+		t.Fatalf("生成测试 xlsx 失败: %v", err)
+	}
+
+	// 先取一个默认组：A 组；默认密码 default-pass
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("group", fmt.Sprint(groupA))
+	_ = mw.WriteField("default_password", "default-pass")
+	fw, err := mw.CreateFormFile("file", "students.xlsx")
+	if err != nil {
+		t.Fatalf("构造上传表单失败: %v", err)
+	}
+	_, _ = fw.Write(xlsx)
+	_ = mw.Close()
+
+	request, err := http.NewRequest(http.MethodPost, h.server.URL+"/members/import", &body)
+	if err != nil {
+		t.Fatalf("构造请求失败: %v", err)
+	}
+	request.Header.Set("Content-Type", mw.FormDataContentType())
+	response, err := admin.Do(request)
+	if err != nil {
+		t.Fatalf("导入请求失败: %v", err)
+	}
+	defer response.Body.Close()
+	var respBuf bytes.Buffer
+	_, _ = respBuf.ReadFrom(response.Body)
+	htmlBody := respBuf.String()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("导入应返回 200，实际 %d", response.StatusCode)
+	}
+	for _, want := range []string{"导入完成", "成功 3 人", "失败 2 行", "imp1", "imp2", "imp3"} {
+		if !strings.Contains(htmlBody, want) {
+			t.Errorf("导入结果页应包含 %q", want)
+		}
+	}
+	for _, want := range []string{"已存在", "不存在组"} {
+		if !strings.Contains(htmlBody, want) {
+			t.Errorf("导入失败明细应包含 %q", want)
+		}
+	}
+	imp1, _ := h.store.FindUserByUsername(ctx, "imp1")
+	imp2, _ := h.store.FindUserByUsername(ctx, "imp2")
+	imp3, _ := h.store.FindUserByUsername(ctx, "imp3")
+	if imp1 == nil || imp2 == nil || imp3 == nil {
+		t.Fatalf("导入用户缺失: %+v %+v %+v", imp1, imp2, imp3)
+	}
+	if imp1.OrgUnitID == nil || *imp1.OrgUnitID != groupA {
+		t.Error("imp1 应按组别进入 A 组")
+	}
+	if imp2.OrgUnitID == nil || *imp2.OrgUnitID != groupB {
+		t.Error("imp2 应按组别进入 B 组")
+	}
+	if imp3.OrgUnitID == nil || *imp3.OrgUnitID != groupA {
+		t.Error("imp3 组别为空应使用默认 A 组")
+	}
+	if _, err := h.store.FindUserByUsername(ctx, "imp4"); err == nil {
+		if imp4, _ := h.store.FindUserByUsername(ctx, "imp4"); imp4 != nil {
+			t.Error("组别不存在的行不应导入")
+		}
+	}
+
+	// 模板下载
+	response, template := h.get(t, admin, "/members/import/template")
+	if response.StatusCode != http.StatusOK || !strings.HasPrefix(template, "PK") {
+		t.Errorf("模板下载应返回 xlsx，实际 %d", response.StatusCode)
+	}
+}
+
+func TestGroupRenameAndDelete(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	ctx := context.Background()
+	groupID := h.createGroup(t, "旧组名")
+	student := createTestUser(t, h, "stu_g", "组学生", domain.RoleStudent, &groupID)
+	teacher := createTestUser(t, h, "tea_g", "组教师", domain.RoleTeacher, &groupID)
+
+	response, _ := h.postForm(t, admin, fmt.Sprintf("/groups/%d", groupID), url.Values{"name": {"新组名"}})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("重命名组应成功，实际 %d", response.StatusCode)
+	}
+	group, _ := h.store.GroupByID(ctx, groupID)
+	if group == nil || group.Name != "新组名" {
+		t.Fatalf("组名未更新: %+v", group)
+	}
+
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/groups/%d/delete", groupID), url.Values{})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("删除组应成功，实际 %d", response.StatusCode)
+	}
+	if group, _ := h.store.GroupByID(ctx, groupID); group != nil {
+		t.Error("删除后组仍然存在")
+	}
+	if u, _ := h.store.UserByID(ctx, student); u.OrgUnitID != nil {
+		t.Error("删除组后学生应变为未分组")
+	}
+	// 删除状态也用于避免未使用变量告警
+	if teacher == 0 {
+		t.Fatal("教师创建失败")
+	}
+}

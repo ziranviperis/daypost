@@ -295,6 +295,110 @@ func (s *Store) UpdatePassword(ctx context.Context, userID int64, hash, algo str
 	return nil
 }
 
+// UpdateUserProfile 更新显示名与所属组（orgUnitID 为空表示未分组/无）。
+func (s *Store) UpdateUserProfile(ctx context.Context, userID int64, displayName string, orgUnitID *int64) error {
+	var org any
+	if orgUnitID != nil {
+		org = *orgUnitID
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE users SET display_name = ?, org_unit_id = ?, updated_at = ? WHERE id = ?`,
+		displayName, org, now, userID); err != nil {
+		return fmt.Errorf("更新用户资料失败: %w", err)
+	}
+	return nil
+}
+
+// SetUserStatus 更新账号启用/禁用状态。
+func (s *Store) SetUserStatus(ctx context.Context, userID int64, status string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE users SET status = ?, updated_at = ? WHERE id = ?`,
+		status, now, userID); err != nil {
+		return fmt.Errorf("更新用户状态失败: %w", err)
+	}
+	return nil
+}
+
+// SetBaseRole 把用户的学生/教师基础身份替换为 roleCode（管理员身份不受影响）。
+// roleGroupID 仅对 teacher 有意义：非空表示只管理该组，空表示全局教师。
+func (s *Store) SetBaseRole(ctx context.Context, userID int64, roleCode string, roleGroupID *int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM user_roles WHERE user_id = ? AND role_code IN (?, ?)`,
+		userID, domain.RoleStudent, domain.RoleTeacher); err != nil {
+		return fmt.Errorf("清理基础身份失败: %w", err)
+	}
+	var group any
+	if roleCode == domain.RoleTeacher && roleGroupID != nil {
+		group = *roleGroupID
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, ?)`,
+		userID, roleCode, group); err != nil {
+		return fmt.Errorf("授予基础身份失败: %w", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if roleCode == domain.RoleTeacher {
+		// 教师不属于学生组；管理范围通过 user_roles.group_id 表示
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE users SET org_unit_id = NULL, updated_at = ? WHERE id = ?`, now, userID); err != nil {
+			return fmt.Errorf("更新用户所属组失败: %w", err)
+		}
+	} else if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET updated_at = ? WHERE id = ?`, now, userID); err != nil {
+		return fmt.Errorf("更新用户失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交事务失败: %w", err)
+	}
+	return nil
+}
+
+// SetUserAdminRole 授予或取消用户的管理员身份（不影响学生/教师身份）。
+func (s *Store) SetUserAdminRole(ctx context.Context, userID int64, enabled bool) error {
+	if enabled {
+		if _, err := s.db.ExecContext(ctx,
+			`INSERT OR IGNORE INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, NULL)`,
+			userID, domain.RoleAdmin); err != nil {
+			return fmt.Errorf("授予管理员身份失败: %w", err)
+		}
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM user_roles WHERE user_id = ? AND role_code = ?`,
+		userID, domain.RoleAdmin); err != nil {
+		return fmt.Errorf("取消管理员身份失败: %w", err)
+	}
+	return nil
+}
+
+// DeleteUser 删除用户；关联的会话、角色、报告元数据、附件记录由外键级联清理。
+// 审计日志保留，但把 actor_id 置空，避免无 ON DELETE 的外键阻止删除。
+func (s *Store) DeleteUser(ctx context.Context, userID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE audit_logs SET actor_id = NULL WHERE actor_id = ?`, userID); err != nil {
+		return fmt.Errorf("清理审计日志引用失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID); err != nil {
+		return fmt.Errorf("删除用户失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交事务失败: %w", err)
+	}
+	return nil
+}
+
 // RoleNames 返回角色码到显示名的映射。
 func (s *Store) RoleNames(ctx context.Context) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT code, name FROM roles`)

@@ -826,6 +826,15 @@
     }
   });
 
+  // 带 data-confirm 的表单先弹出确认
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.hasAttribute || !form.hasAttribute('data-confirm')) return;
+    if (!window.confirm(form.getAttribute('data-confirm') || '确认执行该操作？')) {
+      e.preventDefault();
+    }
+  });
+
   // 教师首页：学生提交明细筛选（按组 + 搜索）
   var detailTable = document.querySelector('.detail-table[data-filterable]');
   var groupFilter = document.getElementById('group-filter');
@@ -844,7 +853,7 @@
     studentSearch.addEventListener('input', applyDetailFilter);
   }
 
-  // 成员管理：搜索 + 「添加用户」展开表单
+  // 成员管理：搜索、添加/导入表单、批量操作、编辑弹窗
   var memberTable = document.getElementById('member-table');
   var memberSearch = document.getElementById('member-search');
   if (memberTable && memberSearch) {
@@ -860,6 +869,109 @@
   if (addUserToggle && addUserForm) {
     addUserToggle.addEventListener('click', function () {
       addUserForm.hidden = !addUserForm.hidden;
+    });
+  }
+  var importUserToggle = document.getElementById('import-user-toggle');
+  var importUserForm = document.getElementById('import-user-form');
+  var importUserHint = document.getElementById('import-user-hint');
+  if (importUserToggle && importUserForm) {
+    importUserToggle.addEventListener('click', function () {
+      importUserForm.hidden = !importUserForm.hidden;
+      if (importUserHint) importUserHint.hidden = importUserForm.hidden;
+    });
+  }
+
+  // 批量选择
+  var selectAll = document.getElementById('member-select-all');
+  var batchCount = document.getElementById('batch-count');
+  var batchApply = document.getElementById('batch-apply');
+  var batchChecks = memberTable ? memberTable.querySelectorAll('.member-check') : [];
+  function updateBatchUI() {
+    if (!memberTable) return;
+    var boxes = Array.prototype.slice.call(memberTable.querySelectorAll('.member-check:not(:disabled)'));
+    var checked = boxes.filter(function (box) { return box.checked; });
+    if (batchCount) batchCount.textContent = '已选 ' + checked.length + ' 人';
+    if (batchApply) batchApply.disabled = checked.length === 0;
+    if (selectAll) {
+      selectAll.checked = boxes.length > 0 && checked.length === boxes.length;
+      selectAll.indeterminate = checked.length > 0 && checked.length < boxes.length;
+    }
+  }
+  if (memberTable) {
+    Array.prototype.forEach.call(batchChecks, function (box) {
+      box.addEventListener('change', updateBatchUI);
+    });
+    if (selectAll) {
+      selectAll.addEventListener('change', function () {
+        Array.prototype.forEach.call(batchChecks, function (box) {
+          if (!box.disabled) box.checked = selectAll.checked;
+        });
+        updateBatchUI();
+      });
+    }
+    updateBatchUI();
+  }
+
+  // 编辑成员弹窗
+  var editBackdrop = document.getElementById('member-edit-backdrop');
+  var editForm = document.getElementById('member-edit-form');
+  if (editBackdrop && editForm && memberTable) {
+    var editSub = document.getElementById('member-edit-sub');
+    var editDisplay = document.getElementById('member-edit-display');
+    var editRole = document.getElementById('member-edit-role');
+    var editGroup = document.getElementById('member-edit-group');
+    var editGroupHint = document.getElementById('member-edit-group-hint');
+    var editStatus = document.getElementById('member-edit-status');
+    var editPassword = document.getElementById('member-edit-password');
+    var editAdmin = document.getElementById('member-edit-admin');
+    var editTrigger = null;
+    var groupHintText = editGroupHint ? editGroupHint.textContent : '';
+
+    var syncEditGroupState = function () {
+      var sameTeacher = editRole.value === 'teacher' && editForm.getAttribute('data-original-role') === 'teacher';
+      editGroup.disabled = sameTeacher;
+      if (editGroupHint) {
+        editGroupHint.textContent = groupHintText;
+        editGroupHint.hidden = !sameTeacher;
+      }
+    };
+    var closeEdit = function () {
+      if (editBackdrop.hidden) return;
+      editBackdrop.hidden = true;
+      document.body.style.overflow = '';
+      if (editTrigger && editTrigger.focus) editTrigger.focus();
+    };
+    var openEdit = function (trigger) {
+      var row = trigger.closest('tr');
+      if (!row) return;
+      editTrigger = trigger;
+      editBackdrop.hidden = false;
+      document.body.style.overflow = 'hidden';
+      editForm.action = '/members/' + row.getAttribute('data-member-id');
+      editForm.setAttribute('data-original-role', row.getAttribute('data-role') || 'student');
+      if (editSub) editSub.textContent = row.getAttribute('data-username') || '';
+      editDisplay.value = row.getAttribute('data-display-name') || '';
+      editRole.value = row.getAttribute('data-role') || 'student';
+      editGroup.value = row.getAttribute('data-group-id') || '0';
+      editStatus.value = row.getAttribute('data-active') === '1' ? 'active' : 'disabled';
+      editPassword.value = '';
+      editAdmin.checked = row.getAttribute('data-admin') === '1';
+      syncEditGroupState();
+      editDisplay.focus();
+    };
+    Array.prototype.forEach.call(memberTable.querySelectorAll('[data-edit-member]'), function (btn) {
+      btn.addEventListener('click', function () { openEdit(btn); });
+    });
+    editRole.addEventListener('change', syncEditGroupState);
+    var editClose = document.getElementById('member-edit-close');
+    var editCancel = document.getElementById('member-edit-cancel');
+    if (editClose) editClose.addEventListener('click', closeEdit);
+    if (editCancel) editCancel.addEventListener('click', closeEdit);
+    editBackdrop.addEventListener('click', function (e) {
+      if (e.target === editBackdrop) closeEdit();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeEdit();
     });
   }
 

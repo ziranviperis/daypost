@@ -196,6 +196,45 @@ func (s *Store) RemoveGroupTeacher(ctx context.Context, groupID, userID int64) e
 	return nil
 }
 
+// RenameGroup 修改组名。
+func (s *Store) RenameGroup(ctx context.Context, id int64, name string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE org_units SET name = ? WHERE id = ? AND kind = 'group' AND status = 'active'`,
+		name, id); err != nil {
+		return fmt.Errorf("重命名组失败: %w", err)
+	}
+	return nil
+}
+
+// DeleteGroup 删除一个组：成员变为未分组，组内的角色范围与子组归属一并清理。
+func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_roles WHERE group_id = ?`, id); err != nil {
+		return fmt.Errorf("清理组角色失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET org_unit_id = NULL, updated_at = ? WHERE org_unit_id = ?`,
+		time.Now().UTC().Format(time.RFC3339), id); err != nil {
+		return fmt.Errorf("清理组成员失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE org_units SET parent_id = NULL WHERE parent_id = ?`, id); err != nil {
+		return fmt.Errorf("清理子组失败: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM org_units WHERE id = ? AND kind = 'group'`, id); err != nil {
+		return fmt.Errorf("删除组失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交事务失败: %w", err)
+	}
+	return nil
+}
+
 // FindUserByUsername 按账号读取用户投影；不存在时返回 (nil, nil)。
 func (s *Store) FindUserByUsername(ctx context.Context, username string) (*domain.User, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE username = ?`, username)

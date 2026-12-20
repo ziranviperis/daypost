@@ -8,9 +8,21 @@
       <h1 class="card-title">成员管理</h1>
       <p class="card-sub">管理用户、身份与权限</p>
     </div>
-    <button class="btn-primary head-action" type="button" id="add-user-toggle">＋ 添加用户</button>
+    <div class="head-actions">
+      <button class="btn-ghost head-btn" type="button" id="import-user-toggle">导入学生</button>
+      <button class="btn-primary head-btn" type="button" id="add-user-toggle">＋ 添加用户</button>
+    </div>
   </header>
   <div class="card-body">
+    {{if .Notice}}<p class="form-ok">{{.Notice}}</p>{{end}}
+    {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+    {{with .ImportResult}}
+    <div class="import-result">
+      <strong>导入完成：</strong>共 {{.Total}} 行，成功 {{.Success}} 人，失败 {{len .Failures}} 行。
+      {{if .Failures}}<ul class="import-errors">{{range .Failures}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    </div>
+    {{end}}
+
     <div class="stat-tiles">
       {{range .Stats}}
       <div class="stat-tile">
@@ -27,10 +39,10 @@
       {{end}}
     </div>
 
-    <form class="inline-form new-user-form" id="add-user-form" hidden data-stub>
-      <input class="input" name="username" placeholder="用户名" maxlength="50">
+    <form class="inline-form new-user-form" id="add-user-form" method="post" action="/members" hidden autocomplete="off">
+      <input class="input" name="username" placeholder="用户名" maxlength="50" required>
       <input class="input" name="display_name" placeholder="显示名" maxlength="50">
-      <input class="input" name="password" type="password" placeholder="初始密码">
+      <input class="input" name="password" type="password" placeholder="初始密码" required autocomplete="new-password">
       <select class="input select-input" name="role" aria-label="基础身份">
         <option value="student">学生</option><option value="teacher">教师</option>
       </select>
@@ -42,20 +54,55 @@
       <button class="btn-ghost" type="submit">保存</button>
     </form>
 
+    <form class="inline-form import-user-form" id="import-user-form" method="post" action="/members/import" enctype="multipart/form-data" hidden>
+      <input class="input file-input" type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required aria-label="选择 Excel 文件">
+      <select class="input select-input" name="group" aria-label="默认所属组">
+        <option value="0">未分组</option>
+        {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+      <input class="input" name="default_password" placeholder="默认初始密码" maxlength="100" autocomplete="off">
+      <button class="btn-ghost" type="submit">导入学生</button>
+      <a class="link-strong import-template-link" href="/members/import/template">下载 Excel 模板</a>
+    </form>
+    <p class="form-hint import-hint" id="import-user-hint" hidden>Excel 第一行需为表头：用户名、姓名、初始密码、组别。姓名、初始密码、组别可留空；密码留空时使用上方默认初始密码，组别留空时使用上方默认所属组。</p>
+
     <div class="detail-head">
       <div class="detail-title">用户列表</div>
       <div class="detail-filters">
         <input class="input" id="member-search" type="search" placeholder="搜索用户名或姓名...">
       </div>
     </div>
+
+    <form class="batch-bar" id="member-batch-form" method="post" action="/members/batch">
+      <span class="batch-count" id="batch-count">已选 0 人</span>
+      <select class="input select-input" name="action" id="batch-action" aria-label="批量操作">
+        <option value="enable">启用账号</option>
+        <option value="disable">禁用账号</option>
+        <option value="grant_admin">授予管理员身份</option>
+        <option value="revoke_admin">取消管理员身份</option>
+        <option value="role_student">设为学生</option>
+        <option value="role_teacher">设为教师</option>
+      </select>
+      <select class="input select-input" name="group" id="batch-group" aria-label="目标组">
+        <option value="-1">不修改组</option>
+        <option value="0">未分组</option>
+        {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+      <button class="btn-ghost btn-sm" type="submit" id="batch-apply">应用到选中</button>
+    </form>
+
     <div class="table-wrap">
       <table class="detail-table" id="member-table">
         <thead>
-          <tr><th>用户</th><th>身份</th><th>所属组</th><th>状态</th><th>操作</th></tr>
+          <tr><th class="cell-check"><input type="checkbox" id="member-select-all" aria-label="全选"></th><th>用户</th><th>身份</th><th>所属组</th><th>状态</th><th>操作</th></tr>
         </thead>
         <tbody>
           {{range .Rows}}
-          <tr data-search="{{.DisplayName}} {{.Username}}">
+          <tr data-search="{{.DisplayName}} {{.Username}}"
+              data-member-id="{{.ID}}" data-username="{{.Username}}" data-display-name="{{.DisplayName}}"
+              data-role="{{.BaseRole}}" data-group-id="{{.GroupID}}"
+              data-admin="{{if .IsAdmin}}1{{else}}0{{end}}" data-active="{{if .Active}}1{{else}}0{{end}}">
+            <td class="cell-check"><input type="checkbox" class="member-check" name="ids" value="{{.ID}}" form="member-batch-form"{{if .SuperAdmin}} disabled title="超级管理员不参与批量操作"{{end}} aria-label="选择 {{.Username}}"></td>
             <td>
               <span class="user-cell">
                 <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
@@ -69,8 +116,12 @@
             <td>{{if .GroupName}}<span class="group-tag">{{.GroupName}}</span>{{else}}<span class="cell-empty">—</span>{{end}}</td>
             <td>{{if .Active}}<span class="pill pill--ok">启用</span>{{else}}<span class="pill pill--muted">禁用</span>{{end}}</td>
             <td class="cell-actions">
-              <button class="link-strong" type="button" data-stub>编辑</button>
-              {{if not .SuperAdmin}}<button class="link-btn danger-btn" type="button" data-stub>删除</button>{{end}}
+              {{if .SuperAdmin}}<span class="cell-empty">—</span>{{else}}
+              <button class="link-strong" type="button" data-edit-member>编辑</button>
+              <form class="row-action-form" method="post" action="/members/{{.ID}}/delete" data-confirm="确定删除用户「{{.Username}}」吗？该用户的报告与附件也会一并删除。">
+                <button class="link-btn danger-btn" type="submit">删除</button>
+              </form>
+              {{end}}
             </td>
           </tr>
           {{end}}
@@ -80,4 +131,57 @@
     <div class="detail-foot">共 {{len .Rows}} 名用户</div>
   </div>
 </section>
+
+<div class="modal-backdrop" id="member-edit-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="member-edit-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="member-edit-title">编辑用户</div>
+        <div class="modal-sub" id="member-edit-sub"></div>
+      </div>
+      <button class="modal-close" type="button" id="member-edit-close" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <form class="auth-form settings-form" id="member-edit-form" method="post" autocomplete="off">
+        <div class="auth-row">
+          <label for="member-edit-display">显示名</label>
+          <input class="input" id="member-edit-display" name="display_name" maxlength="50" required>
+        </div>
+        <div class="auth-row">
+          <label for="member-edit-role">基础身份</label>
+          <select class="input select-input" id="member-edit-role" name="role">
+            <option value="student">学生</option>
+            <option value="teacher">教师</option>
+          </select>
+        </div>
+        <div class="auth-row">
+          <label for="member-edit-group">所属组</label>
+          <select class="input select-input" id="member-edit-group" name="group">
+            <option value="0">未分组</option>
+            {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+          </select>
+          <p class="form-hint" id="member-edit-group-hint" hidden>教师的组管理范围请在「组管理」中调整；这里不会修改已有组范围。</p>
+        </div>
+        <div class="auth-row">
+          <label for="member-edit-status">状态</label>
+          <select class="input select-input" id="member-edit-status" name="status">
+            <option value="active">启用</option>
+            <option value="disabled">禁用</option>
+          </select>
+        </div>
+        <div class="auth-row">
+          <label for="member-edit-password">重置密码（可选）</label>
+          <input class="input" id="member-edit-password" name="password" type="password" autocomplete="new-password" placeholder="留空则不修改">
+        </div>
+        <div class="auth-row">
+          <label class="check-inline"><input type="checkbox" id="member-edit-admin" name="is_admin" value="1">管理员身份</label>
+        </div>
+        <div class="card-foot">
+          <button class="btn-ghost" type="button" id="member-edit-cancel">取消</button>
+          <button class="btn-primary" type="submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 {{end}}

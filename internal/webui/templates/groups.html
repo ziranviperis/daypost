@@ -43,7 +43,9 @@
           </div>
           <div class="group-actions">
             <a class="btn-ghost btn-sm" href="{{.EditURL}}" data-open-group-edit>编辑</a>
-            <button class="link-btn danger-btn" type="button" data-stub>删除</button>
+            <form class="row-action-form" method="post" action="/groups/{{.ID}}/delete" data-confirm="确定删除分组「{{.Name}}」吗？组内成员会变为未分组，教师的组范围也会被移除。">
+              <button class="link-btn danger-btn" type="submit">删除</button>
+            </form>
           </div>
         </div>
         {{if .Members}}
@@ -78,10 +80,10 @@
       <button class="modal-close" type="button" data-close-group-edit aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
-      <form class="auth-form settings-form" data-stub>
+      <form class="auth-form settings-form" id="group-edit-rename-form" method="post" action="/groups/{{.GroupID}}">
         <div class="auth-row">
           <label for="group-edit-name">组名</label>
-          <input class="input" id="group-edit-name" name="name" value="{{.GroupName}}" maxlength="50">
+          <input class="input" id="group-edit-name" name="name" value="{{.GroupName}}" maxlength="50" required>
         </div>
       </form>
 
@@ -95,15 +97,17 @@
           <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
           <span class="member-name">{{.DisplayName}}</span>
           <span class="member-username">{{.Username}}</span>
-          <button class="link-btn danger-btn" type="button" data-stub>移出</button>
+          <form class="row-action-form" method="post" action="/groups/{{$.Edit.GroupID}}/members/{{.UserID}}/remove" data-confirm="确定把「{{.Username}}」移出本组吗？">
+            <button class="link-btn danger-btn" type="submit">移出</button>
+          </form>
         </li>
         {{end}}
       </ul>
       {{else}}
       <p class="muted">组里还没有成员</p>
       {{end}}
-      <form class="inline-form add-form" data-stub>
-        <input class="input" name="username" placeholder="输入学生账号" maxlength="50">
+      <form class="inline-form add-form" method="post" action="/groups/{{.GroupID}}/members">
+        <input class="input" name="username" placeholder="输入学生账号" maxlength="50" required>
         <button class="btn-ghost" type="submit">添加成员</button>
       </form>
 
@@ -118,7 +122,9 @@
           <span class="member-name">{{.DisplayName}}</span>
           <span class="member-username">{{.Username}}</span>
           {{if $.Edit.CanAssignTeacher}}
-          <button class="link-btn danger-btn" type="button" data-stub>撤销</button>
+          <form class="row-action-form" method="post" action="/groups/{{$.Edit.GroupID}}/teachers/{{.UserID}}/remove" data-confirm="确定撤销「{{.Username}}」在本组的教师身份吗？">
+            <button class="link-btn danger-btn" type="submit">撤销</button>
+          </form>
           {{end}}
         </li>
         {{end}}
@@ -127,15 +133,15 @@
       <p class="muted">还没有分配教师</p>
       {{end}}
       {{if .CanAssignTeacher}}
-      <form class="inline-form add-form" data-stub>
-        <input class="input" name="username" placeholder="输入教师账号" maxlength="50">
+      <form class="inline-form add-form" method="post" action="/groups/{{.GroupID}}/teachers">
+        <input class="input" name="username" placeholder="输入教师账号" maxlength="50" required>
         <button class="btn-ghost" type="submit">设为组教师</button>
       </form>
       {{end}}
 
       <div class="card-foot">
         <button class="btn-ghost" type="button" data-close-group-edit>取消</button>
-        <button class="btn-primary" type="button" data-stub>保存</button>
+        <button class="btn-primary" type="submit" form="group-edit-rename-form">保存</button>
       </div>
     </div>
   </div>

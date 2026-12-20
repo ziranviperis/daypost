@@ -143,6 +143,29 @@ func (s *Store) DeleteAttachment(ctx context.Context, id int64) error {
 	return nil
 }
 
+// AttachmentStoragePathsForUser 返回某用户所有附件的磁盘路径（去重，用于删除用户时清理文件）。
+func (s *Store) AttachmentStoragePathsForUser(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT storage_path FROM attachments WHERE user_id = ?`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("读取用户附件路径失败: %w", err)
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("读取用户附件路径失败: %w", err)
+		}
+		paths = append(paths, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取用户附件路径失败: %w", err)
+	}
+	return paths, nil
+}
+
 // AttachmentPaths 返回所有附件仍在引用的磁盘路径集合。
 func (s *Store) AttachmentPaths(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT storage_path FROM attachments`)
