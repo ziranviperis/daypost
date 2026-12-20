@@ -1,7 +1,7 @@
 # Daypost 容器镜像
 #
-# 纯 Go 实现（modernc.org/sqlite 不需要 CGO），因此可以静态编译进 distroless，
-# 镜像小、无 shell、无包管理器，攻击面最低。
+# 纯 Go 实现（modernc.org/sqlite 不需要 CGO），静态编译后默认放进 distroless；
+# 如果 gcr.io 不可达，可用 RUNTIME_IMAGE 换成 alpine 等镜像，并保持非 root 运行。
 
 # 基础镜像可通过 build-arg 覆盖（国内网络可换成镜像加速地址）
 ARG GO_IMAGE=golang:1.26-alpine
@@ -38,6 +38,9 @@ COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 ENV TZ=Asia/Shanghai \
     DAYPOST_LISTEN=:8080 \
     DAYPOST_DATA_DIR=/app/data
+
+# 无论运行镜像默认用户是什么，都固定用非 root 的 65532 运行
+USER 65532:65532
 
 VOLUME ["/app/data"]
 EXPOSE 8080
