@@ -699,58 +699,19 @@
 
   var toggle = document.getElementById('um-recent-toggle');
   var recent = document.getElementById('um-recent');
-  var current = btn.getAttribute('data-username') || '';
-
-  // 记住登录过的账号（localStorage），用于账号快捷切换
-  var storageKey = 'daypost.recentAccounts';
-  var accounts = [];
-  try { accounts = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch (e) { accounts = []; }
-  if (!Array.isArray(accounts)) accounts = [];
-  if (current) {
-    accounts = accounts.filter(function (name) { return typeof name === 'string' && name && name !== current; });
-    accounts.unshift(current);
-    accounts = accounts.slice(0, 5);
-    try { localStorage.setItem(storageKey, JSON.stringify(accounts)); } catch (e) {}
-  }
-
-  function renderRecent() {
-    if (!recent) return;
-    recent.innerHTML = '';
-    var others = accounts.filter(function (name) { return name !== current; });
-    if (!others.length) {
-      var empty = document.createElement('p');
-      empty.className = 'um-empty';
-      empty.textContent = '暂无其他账号记录';
-      recent.appendChild(empty);
-      return;
-    }
-    others.forEach(function (username) {
-      var form = document.createElement('form');
-      form.method = 'post';
-      form.action = '/switch';
-      var input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = 'username';
-      input.value = username;
-      var item = document.createElement('button');
-      item.type = 'submit';
-      item.className = 'um-recent-item';
-      item.textContent = username;
-      form.appendChild(input);
-      form.appendChild(item);
-      recent.appendChild(form);
-    });
-  }
 
   function closeMenu() {
     panel.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
+    if (toggle && recent) {
+      recent.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+    }
   }
 
   function openMenu() {
     panel.hidden = false;
     btn.setAttribute('aria-expanded', 'true');
-    renderRecent();
   }
 
   btn.addEventListener('click', function (e) {
@@ -759,9 +720,10 @@
   });
 
   if (toggle && recent) {
-    toggle.addEventListener('click', function () {
+    toggle.addEventListener('click', function (e) {
+      e.stopPropagation();
       recent.hidden = !recent.hidden;
-      if (!recent.hidden) renderRecent();
+      toggle.setAttribute('aria-expanded', recent.hidden ? 'false' : 'true');
     });
   }
 

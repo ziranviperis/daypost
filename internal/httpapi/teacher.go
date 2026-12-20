@@ -264,7 +264,7 @@ func (d Deps) handleViewUserReport(w http.ResponseWriter, r *http.Request, user 
 	}
 
 	data := reportViewData{
-		baseData:   d.base(user, "报告", ""),
+		baseData:   d.base(r, user, "报告", ""),
 		TargetName: target.DisplayName,
 		TargetUser: target.Username,
 		DateLabel:  dateLabel(date, d.Reports.Location),

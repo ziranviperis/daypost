@@ -110,7 +110,7 @@ func (d Deps) renderGroups(w http.ResponseWriter, r *http.Request, user *domain.
 		return
 	}
 	data := groupPageData{
-		baseData:  d.base(user, "组管理", "groups"),
+		baseData:  d.base(r, user, "组管理", "groups"),
 		Groups:    items,
 		Detail:    detail,
 		Edit:      edit,
@@ -188,7 +188,7 @@ func (d Deps) handleGroupEditPage(w http.ResponseWriter, r *http.Request, user *
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
 	}
-	edit.baseData = d.base(user, "编辑分组", "groups")
+	edit.baseData = d.base(r, user, "编辑分组", "groups")
 	d.renderPage(w, http.StatusOK, "groupedit", edit)
 }
 

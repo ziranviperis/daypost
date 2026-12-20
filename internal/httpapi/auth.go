@@ -13,8 +13,9 @@ import (
 
 type loginPageData struct {
 	baseData
-	Error    string
-	Username string
+	Error      string
+	Username   string
+	AddAccount bool
 }
 
 // loginLimiter 按客户端 IP 记录连续登录失败次数，达到阈值后锁定一段时间。
@@ -79,13 +80,19 @@ func (l *loginLimiter) reset(ip string) {
 }
 
 func (d Deps) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if user, err := d.currentUser(r); err == nil && user != nil {
+	addAccount := r.URL.Query().Get("add") == "1"
+	if user, err := d.currentUser(r); err == nil && user != nil && !addAccount {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	title := "登录"
+	if addAccount {
+		title = "添加账号"
+	}
 	d.renderPage(w, http.StatusOK, "login", loginPageData{
-		baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
-		Username: r.URL.Query().Get("u"),
+		baseData:   baseData{Title: title, Debug: d.Debug, WrapClass: " wrap--auth"},
+		Username:   r.URL.Query().Get("u"),
+		AddAccount: addAccount,
 	})
 }
 
@@ -103,12 +110,19 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	password := r.PostFormValue("password")
 	ip := d.clientIP(r)
 	now := d.Clock.Now()
+	addAccount := r.URL.Query().Get("add") == "1" || r.PostFormValue("add") == "1"
+
+	loginTitle := "登录"
+	if addAccount {
+		loginTitle = "添加账号"
+	}
 
 	if d.loginLimit != nil && d.loginLimit.blocked(ip, now) {
 		d.renderPage(w, http.StatusTooManyRequests, "login", loginPageData{
-			baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
-			Error:    "尝试次数过多，请稍后再试",
-			Username: username,
+			baseData:   baseData{Title: loginTitle, Debug: d.Debug, WrapClass: " wrap--auth"},
+			Error:      "尝试次数过多，请稍后再试",
+			Username:   username,
+			AddAccount: addAccount,
 		})
 		return
 	}
@@ -118,17 +132,19 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 			d.loginLimit.fail(ip, now)
 		}
 		d.renderPage(w, http.StatusUnauthorized, "login", loginPageData{
-			baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
-			Error:    msg,
-			Username: username,
+			baseData:   baseData{Title: loginTitle, Debug: d.Debug, WrapClass: " wrap--auth"},
+			Error:      msg,
+			Username:   username,
+			AddAccount: addAccount,
 		})
 	}
 
 	if username == "" || password == "" {
 		d.renderPage(w, http.StatusUnauthorized, "login", loginPageData{
-			baseData: baseData{Title: "登录", Debug: d.Debug, WrapClass: " wrap--auth"},
-			Error:    "请输入账号和密码",
-			Username: username,
+			baseData:   baseData{Title: loginTitle, Debug: d.Debug, WrapClass: " wrap--auth"},
+			Error:      "请输入账号和密码",
+			Username:   username,
+			AddAccount: addAccount,
 		})
 		return
 	}
@@ -171,6 +187,7 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		d.loginLimit.reset(ip)
 	}
 	d.setSessionCookie(w, token, expiresAt)
+	d.rememberSwitchAccount(w, r, record.User.Username, token)
 
 	if err := d.Store.TouchLogin(r.Context(), record.User.ID, d.Clock.Now()); err != nil {
 		d.Logger.Warn("更新登录时间失败", "user_id", record.User.ID, "error", err)
@@ -180,10 +197,15 @@ func (d Deps) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d Deps) handleLogout(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	activeToken := ""
 	if cookie, err := r.Cookie(auth.CookieName); err == nil {
-		if err := d.Sessions.Revoke(r.Context(), cookie.Value); err != nil {
+		activeToken = cookie.Value
+		if err := d.Sessions.Revoke(r.Context(), activeToken); err != nil {
 			d.Logger.Warn("吊销会话失败", "user_id", user.ID, "error", err)
 		}
+	}
+	if activeToken != "" {
+		d.forgetSwitchAccount(w, r, func(acc switchAccount) bool { return acc.Token == activeToken })
 	}
 	d.clearSessionCookie(w)
 	d.audit(r, user.ID, "auth.logout", "user", user.Username)

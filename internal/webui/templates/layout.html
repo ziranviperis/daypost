@@ -45,10 +45,20 @@
           <div class="um-name">{{.User.DisplayName}}</div>
           <div class="um-username">{{.User.Username}}</div>
         </div>
+        <button class="um-switch-btn" type="button" id="um-recent-toggle" aria-label="账号快捷切换" aria-expanded="false" title="账号快捷切换">切换</button>
+      </div>
+      <div class="um-recent" id="um-recent" hidden>
+        {{range .SwitchAccounts}}
+        <form method="post" action="/switch">
+          <input type="hidden" name="username" value="{{.}}">
+          <button class="um-recent-item" type="submit">{{.}}</button>
+        </form>
+        {{else}}
+        <p class="um-empty">暂无其他已登录账号</p>
+        {{end}}
+        <a class="um-recent-add" href="/login?add=1">登录其他账号</a>
       </div>
       <div class="um-divider"></div>
-      <button class="um-item" type="button" id="um-recent-toggle">账号快捷切换</button>
-      <div class="um-recent" id="um-recent" hidden></div>
       {{if .CanManageMembers}}<a class="um-item" href="/members">成员管理</a>{{end}}
       <a class="um-item" href="/settings">设置</a>
       <form method="post" action="/logout" class="um-form">

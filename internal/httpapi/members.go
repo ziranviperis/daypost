@@ -59,7 +59,7 @@ func (d Deps) handleMembersPage(w http.ResponseWriter, r *http.Request, user *do
 	}
 
 	groupName := make(map[int64]string, len(groups))
-	data := membersPageData{baseData: d.base(user, "成员管理", "")}
+	data := membersPageData{baseData: d.base(r, user, "成员管理", "")}
 	for _, g := range groups {
 		groupName[g.ID] = g.Name
 		data.GroupOptions = append(data.GroupOptions, classOption{ID: g.ID, Name: g.Name})

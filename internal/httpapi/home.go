@@ -127,7 +127,7 @@ func (d Deps) handleHome(w http.ResponseWriter, r *http.Request, user *domain.Us
 	}
 
 	data := homeData{
-		baseData: d.base(user, "首页", "home"),
+		baseData: d.base(r, user, "首页", "home"),
 	}
 
 	if user.IsStudent() {

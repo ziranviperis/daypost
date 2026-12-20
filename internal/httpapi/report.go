@@ -99,7 +99,7 @@ func (d Deps) renderReportPage(w http.ResponseWriter, r *http.Request, user *dom
 	}
 
 	data := reportData{
-		baseData:  d.base(user, "报告提交", "report"),
+		baseData:  d.base(r, user, "报告提交", "report"),
 		Date:      date,
 		DateLabel: dateLabel(date, d.Reports.Location),
 		Error:     formErr,

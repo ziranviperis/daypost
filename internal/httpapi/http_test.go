@@ -564,6 +564,53 @@ func TestChangePasswordAndSwitchAccount(t *testing.T) {
 	}
 }
 
+func TestSwitchAccountWithoutPassword(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+
+	// 同一浏览器先登录 stu1，再通过「添加账号」登录 teacher1，浏览器会记住两个登录态
+	h.login(t, client, "stu1")
+	response, addPage := h.get(t, client, "/login?add=1")
+	if response.StatusCode != http.StatusOK || !strings.Contains(addPage, "添加账号") {
+		t.Fatalf("已登录时应能打开添加账号页，实际 %d", response.StatusCode)
+	}
+	h.login(t, client, "teacher1")
+
+	_, teacherHome := h.get(t, client, "/")
+	if !strings.Contains(teacherHome, "日报提交情况") {
+		t.Fatal("当前应以 teacher1 身份访问首页")
+	}
+	if !strings.Contains(teacherHome, "stu1") {
+		t.Error("头像菜单应列出可快捷切换的 stu1")
+	}
+
+	// 切换到 stu1：无需密码，直接回首页
+	response, _ = h.postForm(t, client, "/switch", url.Values{"username": {"stu1"}})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("快捷切换应跳转，实际 %d", response.StatusCode)
+	}
+	if loc := response.Header.Get("Location"); loc != "/" {
+		t.Fatalf("快捷切换后应直接回首页，实际 %q", loc)
+	}
+	_, stuHome := h.get(t, client, "/")
+	if !strings.Contains(stuHome, "报告提交状态") {
+		t.Error("切换后应直接以 stu1 身份进入首页")
+	}
+	if !strings.Contains(stuHome, "teacher1") {
+		t.Error("切换后头像菜单应列出可切回的 teacher1")
+	}
+
+	// 再切回 teacher1，依然不需要密码
+	response, _ = h.postForm(t, client, "/switch", url.Values{"username": {"teacher1"}})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/" {
+		t.Fatalf("切回 teacher1 应直接回首页，实际 %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	_, teacherHome = h.get(t, client, "/")
+	if !strings.Contains(teacherHome, "日报提交情况") {
+		t.Error("切回后应以 teacher1 身份进入首页")
+	}
+}
+
 func TestUploadImageAndFetchIt(t *testing.T) {
 	h := newHarness(t)
 	client := h.client(t)

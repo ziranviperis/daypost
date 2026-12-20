@@ -19,15 +19,22 @@ type baseData struct {
 	WrapClass        string
 	CanManageGroups  bool
 	CanManageMembers bool
+	// SwitchAccounts 是本浏览器里已登录、可直接快捷切换的其他账号。
+	SwitchAccounts []string
 }
 
-func (d Deps) base(user *domain.User, title, active string) baseData {
+func (d Deps) base(r *http.Request, user *domain.User, title, active string) baseData {
 	b := baseData{Title: title, Active: active, Debug: d.Debug}
 	if user != nil {
 		b.User = user
 		b.Avatar = webui.AvatarSVG(user.Username)
 		b.CanManageGroups = user.HasPermission(domain.PermReportViewGroup)
 		b.CanManageMembers = user.HasPermission(domain.PermAdminUsers)
+		for _, acc := range d.readSwitchAccounts(r) {
+			if acc.Username != "" && acc.Username != user.Username {
+				b.SwitchAccounts = append(b.SwitchAccounts, acc.Username)
+			}
+		}
 	}
 	return b
 }
