@@ -870,38 +870,170 @@
       view.hidden = view.getAttribute('data-editor-view') !== 'main';
     });
   }
-  function groupSummaryText(checks, emptyText) {
-    var names = [];
-    Array.prototype.forEach.call(checks, function (box) {
-      if (!box.checked) return;
-      var label = box.closest ? box.closest('label') : null;
-      var nameEl = label ? label.querySelector('.picker-name') : null;
-      names.push(nameEl ? nameEl.textContent.trim() : box.value);
+
+  // 顶部自动消失提示
+  Array.prototype.forEach.call(document.querySelectorAll('[data-toast]'), function (toast) {
+    var duration = parseInt(toast.getAttribute('data-toast-duration') || '3800', 10);
+    var dismissed = false;
+    function dismiss() {
+      if (dismissed) return;
+      dismissed = true;
+      toast.classList.add('is-hiding');
+      toast.addEventListener('animationend', function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, { once: true });
+      setTimeout(function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 500);
+    }
+    setTimeout(dismiss, duration);
+    toast.addEventListener('click', dismiss);
+  });
+
+  // 所属组选择弹窗（叠加在添加/编辑用户弹窗之上）
+  var groupPickerModal = document.getElementById('group-picker-modal');
+  var groupPickerList = document.getElementById('group-picker-list');
+  var groupPickerChecks = groupPickerList ? groupPickerList.querySelectorAll('.group-picker-check') : [];
+  var groupPickerMode = document.getElementById('group-picker-mode');
+  var groupPickerSub = document.getElementById('group-picker-sub');
+  var groupPickerAllRow = document.getElementById('group-picker-all-row');
+  var groupPickerSearch = groupPickerModal ? groupPickerModal.querySelector('[data-picker-search]') : null;
+  var pickerTarget = null;
+  var groupNameById = {};
+  Array.prototype.forEach.call(groupPickerChecks, function (box) {
+    var label = box.closest ? box.closest('label') : null;
+    var nameEl = label ? label.querySelector('.picker-name') : null;
+    if (nameEl) groupNameById[box.value] = nameEl.textContent.trim();
+  });
+  function selectedGroupInputs(containerId) {
+    var box = document.getElementById(containerId);
+    if (!box) return [];
+    return Array.prototype.slice.call(box.querySelectorAll('input[name=groups]')).map(function (input) {
+      return input.value;
     });
-    return names.length ? names.join('、') : emptyText;
+  }
+  function setSelectedGroupInputs(containerId, ids) {
+    var box = document.getElementById(containerId);
+    if (!box) return;
+    box.innerHTML = '';
+    ids.forEach(function (id) {
+      var input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'groups';
+      input.value = id;
+      box.appendChild(input);
+    });
+  }
+  function updateGroupSummary(summaryId, ids, role) {
+    var el = document.getElementById(summaryId);
+    if (!el) return;
+    if (ids.length) {
+      el.textContent = ids.map(function (id) { return groupNameById[id] || id; }).join('、');
+    } else {
+      el.textContent = role === 'teacher' ? '未选择' : '未分组';
+    }
+  }
+  function openGroupPicker(target) {
+    if (!groupPickerModal) return;
+    pickerTarget = target;
+    var ids = selectedGroupInputs(target.inputsId);
+    Array.prototype.forEach.call(groupPickerChecks, function (box) {
+      var label = box.closest ? box.closest('label') : null;
+      if (label) label.hidden = false;
+      box.checked = ids.indexOf(box.value) >= 0;
+    });
+    if (groupPickerSearch) groupPickerSearch.value = '';
+    if (groupPickerMode) groupPickerMode.textContent = target.allowMulti ? '所属组（可多选）' : '所属组（单选）';
+    if (groupPickerSub) groupPickerSub.textContent = target.allowMulti ? '可选择多个组' : '只能选择一个组';
+    if (groupPickerAllRow) groupPickerAllRow.hidden = !target.allowMulti;
+    groupPickerModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (groupPickerSearch) groupPickerSearch.focus();
+  }
+  function closeGroupPicker(restoreFocus) {
+    if (!groupPickerModal || groupPickerModal.hidden) return;
+    groupPickerModal.hidden = true;
+    var target = pickerTarget;
+    pickerTarget = null;
+    if (restoreFocus && target && target.trigger && target.trigger.focus) target.trigger.focus();
+  }
+  if (groupPickerModal && groupPickerList) {
+    groupPickerList.addEventListener('change', function (e) {
+      var allowMulti = pickerTarget ? pickerTarget.allowMulti : true;
+      var el = e.target;
+      var isBox = el && el.classList && el.classList.contains('group-picker-check');
+      if (!allowMulti) {
+        if (isBox && el.checked) {
+          Array.prototype.forEach.call(groupPickerChecks, function (box) {
+            if (box !== el) box.checked = false;
+          });
+        } else if (!isBox) {
+          var first = null;
+          Array.prototype.forEach.call(groupPickerChecks, function (box) {
+            if (!box.checked) return;
+            if (!first) first = box; else box.checked = false;
+          });
+        }
+      }
+    });
+    var pickerDone = document.getElementById('group-picker-done');
+    if (pickerDone) {
+      pickerDone.addEventListener('click', function () {
+        if (!pickerTarget) return;
+        var ids = [];
+        Array.prototype.forEach.call(groupPickerChecks, function (box) {
+          if (!box.checked) return;
+          if (!pickerTarget.allowMulti && ids.length >= 1) return;
+          ids.push(box.value);
+        });
+        setSelectedGroupInputs(pickerTarget.inputsId, ids);
+        updateGroupSummary(pickerTarget.summaryId, ids, pickerTarget.role);
+        closeGroupPicker(true);
+      });
+    }
+    Array.prototype.forEach.call(groupPickerModal.querySelectorAll('[data-picker-cancel]'), function (btn) {
+      btn.addEventListener('click', function () { closeGroupPicker(true); });
+    });
+    groupPickerModal.addEventListener('click', function (e) {
+      if (e.target === groupPickerModal) closeGroupPicker(true);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || groupPickerModal.hidden) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeGroupPicker(true);
+    }, true);
   }
 
   var addUserForm = document.getElementById('add-user-form');
   if (addUserForm) {
     var addUserRole = addUserForm.querySelector('select[name=role]');
-    var addUserGroupChecks = addUserForm.querySelectorAll('input[name="groups"]');
-    var addUserGroupsSummary = document.getElementById('add-user-groups-summary');
+    var addUserPickerBtn = addUserForm.querySelector('[data-group-picker="add"]');
     var syncAddGroup = function () {
       if (!addUserRole) return;
       var teacher = addUserRole.value === 'teacher';
-      var checked = 0;
-      Array.prototype.forEach.call(addUserGroupChecks, function (box) {
-        if (!box.checked) return;
-        checked++;
-        if (!teacher && checked > 1) box.checked = false;
-      });
-      if (addUserGroupsSummary) {
-        addUserGroupsSummary.textContent = groupSummaryText(addUserGroupChecks, teacher ? '未选择' : '未分组');
+      var ids = selectedGroupInputs('add-user-groups-inputs');
+      if (!teacher && ids.length > 1) {
+        ids = [ids[0]];
+        setSelectedGroupInputs('add-user-groups-inputs', ids);
       }
+      updateGroupSummary('add-user-groups-summary', selectedGroupInputs('add-user-groups-inputs'), addUserRole.value);
     };
-    addUserRole.addEventListener('change', syncAddGroup);
-    addUserForm.addEventListener('change', syncAddGroup);
-    syncAddGroup();
+    if (addUserRole) {
+      addUserRole.addEventListener('change', syncAddGroup);
+      syncAddGroup();
+    }
+    if (addUserPickerBtn) {
+      addUserPickerBtn.addEventListener('click', function () {
+        openGroupPicker({
+          inputsId: 'add-user-groups-inputs',
+          summaryId: 'add-user-groups-summary',
+          allowMulti: addUserRole && addUserRole.value === 'teacher',
+          role: addUserRole ? addUserRole.value : 'student',
+          trigger: addUserPickerBtn
+        });
+      });
+    }
   }
 
   // 批量选择
@@ -943,8 +1075,8 @@
     var editDisplay = document.getElementById('member-edit-display');
     var editRole = document.getElementById('member-edit-role');
     var editGroupRow = document.getElementById('member-edit-group-row');
-    var editGroupChecks = editForm.querySelectorAll('input[name="groups"]');
     var editGroupsSummary = document.getElementById('member-edit-groups-summary');
+    var editPickerBtn = editForm.querySelector('[data-group-picker="edit"]');
     var editStatus = document.getElementById('member-edit-status');
     var editAdmin = document.getElementById('member-edit-admin');
     var editResetForm = document.getElementById('member-reset-form');
@@ -956,21 +1088,18 @@
       var showGroupRow = role === 'student' || (role === 'teacher' && original !== 'teacher');
       if (editGroupRow) editGroupRow.hidden = !showGroupRow;
       if (!showGroupRow) {
-        Array.prototype.forEach.call(editGroupChecks, function (box) { box.disabled = true; });
+        setSelectedGroupInputs('member-edit-groups-inputs', []);
         return;
       }
-      var checked = 0;
-      Array.prototype.forEach.call(editGroupChecks, function (box) {
-        box.disabled = false;
-        if (!box.checked) return;
-        checked++;
-        if (role === 'student' && checked > 1) box.checked = false;
-      });
-      if (editGroupsSummary) {
-        editGroupsSummary.textContent = groupSummaryText(editGroupChecks, role === 'student' ? '未分组' : '未选择');
+      var ids = selectedGroupInputs('member-edit-groups-inputs');
+      if (role === 'student' && ids.length > 1) {
+        ids = [ids[0]];
+        setSelectedGroupInputs('member-edit-groups-inputs', ids);
       }
+      updateGroupSummary('member-edit-groups-summary', selectedGroupInputs('member-edit-groups-inputs'), role);
     };
     var closeEdit = function () {
+      if (groupPickerModal && !groupPickerModal.hidden) closeGroupPicker(false);
       if (editBackdrop.hidden) return;
       editBackdrop.hidden = true;
       document.body.style.overflow = '';
@@ -982,7 +1111,6 @@
       editTrigger = trigger;
       editBackdrop.hidden = false;
       document.body.style.overflow = 'hidden';
-      resetEditorViews(editForm.querySelector('[data-editor-root]'));
       var memberID = row.getAttribute('data-member-id');
       editForm.action = '/members/' + memberID;
       if (editResetForm) editResetForm.action = '/members/' + memberID + '/reset-password';
@@ -991,9 +1119,7 @@
       editDisplay.value = row.getAttribute('data-display-name') || '';
       editRole.value = row.getAttribute('data-role') || 'student';
       var groupID = row.getAttribute('data-group-id') || '0';
-      Array.prototype.forEach.call(editGroupChecks, function (box) {
-        box.checked = groupID !== '0' && box.value === groupID;
-      });
+      setSelectedGroupInputs('member-edit-groups-inputs', groupID !== '0' ? [groupID] : []);
       editStatus.value = row.getAttribute('data-active') === '1' ? 'active' : 'disabled';
       editAdmin.checked = row.getAttribute('data-admin') === '1';
       syncEditGroupState();
@@ -1002,8 +1128,18 @@
     Array.prototype.forEach.call(memberTable.querySelectorAll('[data-edit-member]'), function (btn) {
       btn.addEventListener('click', function () { openEdit(btn); });
     });
-    editRole.addEventListener('change', syncEditGroupState);
-    editForm.addEventListener('change', syncEditGroupState);
+    if (editRole) editRole.addEventListener('change', syncEditGroupState);
+    if (editPickerBtn) {
+      editPickerBtn.addEventListener('click', function () {
+        openGroupPicker({
+          inputsId: 'member-edit-groups-inputs',
+          summaryId: 'member-edit-groups-summary',
+          allowMulti: editRole.value === 'teacher',
+          role: editRole.value,
+          trigger: editPickerBtn
+        });
+      });
+    }
     var editClose = document.getElementById('member-edit-close');
     var editCancel = document.getElementById('member-edit-cancel');
     if (editClose) editClose.addEventListener('click', closeEdit);
