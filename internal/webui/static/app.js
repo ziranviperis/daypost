@@ -1080,6 +1080,33 @@
       });
     });
   });
+
+  // 分组编辑：浏览学生/教师列表子菜单
+  Array.prototype.forEach.call(document.querySelectorAll('[data-editor-open]'), function (btn) {
+    btn.addEventListener('click', function () {
+      var editor = btn.closest('[data-group-editor]');
+      if (!editor) return;
+      var target = btn.getAttribute('data-editor-open');
+      Array.prototype.forEach.call(editor.querySelectorAll('[data-editor-view]'), function (view) {
+        view.hidden = view.getAttribute('data-editor-view') !== target;
+      });
+      var input = editor.querySelector('[data-editor-view="' + target + '"] [data-picker-search]');
+      if (input) {
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+        input.focus();
+      }
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-editor-back]'), function (btn) {
+    btn.addEventListener('click', function () {
+      var editor = btn.closest('[data-group-editor]');
+      if (!editor) return;
+      Array.prototype.forEach.call(editor.querySelectorAll('[data-editor-view]'), function (view) {
+        view.hidden = view.getAttribute('data-editor-view') !== 'main';
+      });
+    });
+  });
 })();
 
 // ---------- 热力图：列宽固定，按卡片宽度自动决定显示多少列 ----------
