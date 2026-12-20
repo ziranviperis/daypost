@@ -47,15 +47,6 @@
       </div>
     </header>
     <div class="card-body">
-      {{if .Notice}}<p class="form-ok">{{.Notice}}</p>{{end}}
-      {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
-      {{with .ImportResult}}
-      <div class="import-result">
-        <strong>导入完成：</strong>共 {{.Total}} 行，成功 {{.Success}} 人，失败 {{len .Failures}} 行。
-        {{if .Failures}}<ul class="import-errors">{{range .Failures}}<li>{{.}}</li>{{end}}</ul>{{end}}
-      </div>
-      {{end}}
-
       <form class="batch-bar" id="member-batch-form" method="post" action="/members/batch">
         <span class="batch-count" id="batch-count">已选 0 人</span>
         <select class="input select-input" name="action" id="batch-action" aria-label="批量操作">
@@ -126,48 +117,67 @@
     </div>
     <div class="modal-body">
       <form class="auth-form settings-form" id="add-user-form" method="post" action="/members" autocomplete="off">
-        <div class="auth-row">
-          <label for="add-user-username">用户名</label>
-          <input class="input" id="add-user-username" name="username" maxlength="50" required autocomplete="off">
-        </div>
-        <div class="auth-row">
-          <label for="add-user-display">显示名</label>
-          <input class="input" id="add-user-display" name="display_name" maxlength="50">
-        </div>
-        <div class="auth-row">
-          <label for="add-user-password">初始密码</label>
-          <input class="input" id="add-user-password" name="password" type="password" required autocomplete="new-password">
-        </div>
-        <div class="auth-row">
-          <label for="add-user-role">基础身份</label>
-          <select class="input select-input" id="add-user-role" name="role">
-            <option value="student">学生</option>
-            <option value="teacher">教师</option>
-          </select>
-        </div>
-        <div class="auth-row" id="add-user-group-row">
-          <label for="add-user-group">所属组</label>
-          <select class="input select-input" id="add-user-group" name="group">
-            <option value="0">未分组</option>
-            {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-          </select>
-        </div>
-        <div class="auth-row" id="add-user-groups-row" hidden>
-          <label>所属组（可多选）</label>
-          <div class="multi-group-box">
-            {{range .GroupOptions}}
-            <label class="picker-item"><input type="checkbox" name="groups" value="{{.ID}}"><span class="picker-name">{{.Name}}</span></label>
-            {{else}}
-            <p class="muted">还没有组，请先在组管理中创建</p>
-            {{end}}
+        <div data-editor-root>
+          <div class="group-editor-view" data-editor-view="main">
+            <div class="auth-row">
+              <label for="add-user-username">用户名</label>
+              <input class="input" id="add-user-username" name="username" maxlength="50" required autocomplete="off">
+            </div>
+            <div class="auth-row">
+              <label for="add-user-display">显示名</label>
+              <input class="input" id="add-user-display" name="display_name" maxlength="50">
+            </div>
+            <div class="auth-row">
+              <label for="add-user-password">初始密码</label>
+              <input class="input" id="add-user-password" name="password" type="password" required autocomplete="new-password">
+            </div>
+            <div class="auth-row">
+              <label for="add-user-role">基础身份</label>
+              <select class="input select-input" id="add-user-role" name="role">
+                <option value="student">学生</option>
+                <option value="teacher">教师</option>
+              </select>
+            </div>
+            <div class="auth-row auth-row--inline" id="add-user-group-row">
+              <label>所属组</label>
+              <span class="picker-value" id="add-user-groups-summary">未分组</span>
+              <button class="btn-ghost btn-sm" type="button" data-editor-open="add-user-groups-picker">浏览组列表</button>
+            </div>
+            <div class="auth-row">
+              <label class="check-inline"><input type="checkbox" name="is_admin" value="1">管理员身份</label>
+            </div>
+            <div class="card-foot">
+              <button class="btn-ghost" type="button" data-modal-close>取消</button>
+              <button class="btn-primary" type="submit">保存</button>
+            </div>
           </div>
-        </div>
-        <div class="auth-row">
-          <label class="check-inline"><input type="checkbox" name="is_admin" value="1">管理员身份</label>
-        </div>
-        <div class="card-foot">
-          <button class="btn-ghost" type="button" data-modal-close>取消</button>
-          <button class="btn-primary" type="submit">保存</button>
+
+          <div class="group-editor-view" data-editor-view="add-user-groups-picker" hidden>
+            <div class="picker-subhead">
+              <button class="btn-ghost btn-sm" type="button" data-editor-back>← 返回</button>
+              <span class="picker-subtitle">选择所属组</span>
+            </div>
+            <div class="group-picker">
+              <div class="group-picker-head">
+                <span class="group-picker-title">所属组</span>
+                <input class="input picker-search" type="search" placeholder="搜索组名..." data-picker-search="add-user-group-picker" aria-label="搜索组">
+              </div>
+              <div class="picker-scroll" id="add-user-group-picker">
+                {{range .GroupOptions}}
+                <label class="picker-item" data-search="{{.Name}}">
+                  <input type="checkbox" name="groups" value="{{.ID}}">
+                  <span class="picker-name">{{.Name}}</span>
+                </label>
+                {{else}}
+                <p class="muted">还没有组，请先在组管理中创建</p>
+                {{end}}
+              </div>
+              <div class="picker-foot">
+                <label class="check-inline"><input type="checkbox" data-picker-all="add-user-group-picker">全选</label>
+                <button class="btn-primary btn-sm" type="button" data-editor-back>完成</button>
+              </div>
+            </div>
+          </div>
         </div>
       </form>
     </div>
@@ -224,55 +234,100 @@
     </div>
     <div class="modal-body">
       <form class="auth-form settings-form" id="member-edit-form" method="post" autocomplete="off">
-        <div class="auth-row">
-          <label for="member-edit-display">显示名</label>
-          <input class="input" id="member-edit-display" name="display_name" maxlength="50" required>
-        </div>
-        <div class="auth-row">
-          <label for="member-edit-role">基础身份</label>
-          <select class="input select-input" id="member-edit-role" name="role">
-            <option value="student">学生</option>
-            <option value="teacher">教师</option>
-          </select>
-        </div>
-        <div class="auth-row" id="member-edit-group-row">
-          <label for="member-edit-group">所属组</label>
-          <select class="input select-input" id="member-edit-group" name="group">
-            <option value="0">未分组</option>
-            {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-          </select>
-        </div>
-        <div class="auth-row" id="member-edit-groups-row" hidden>
-          <label>所属组（可多选）</label>
-          <div class="multi-group-box">
-            {{range .GroupOptions}}
-            <label class="picker-item"><input type="checkbox" name="groups" value="{{.ID}}"><span class="picker-name">{{.Name}}</span></label>
-            {{else}}
-            <p class="muted">还没有组，请先在组管理中创建</p>
-            {{end}}
+        <div data-editor-root>
+          <div class="group-editor-view" data-editor-view="main">
+            <div class="auth-row">
+              <label for="member-edit-display">显示名</label>
+              <input class="input" id="member-edit-display" name="display_name" maxlength="50" required>
+            </div>
+            <div class="auth-row">
+              <label for="member-edit-role">基础身份</label>
+              <select class="input select-input" id="member-edit-role" name="role">
+                <option value="student">学生</option>
+                <option value="teacher">教师</option>
+              </select>
+            </div>
+            <div class="auth-row auth-row--inline" id="member-edit-group-row">
+              <label>所属组</label>
+              <span class="picker-value" id="member-edit-groups-summary">未分组</span>
+              <button class="btn-ghost btn-sm" type="button" data-editor-open="member-edit-groups-picker">浏览组列表</button>
+            </div>
+            <div class="auth-row auth-row--inline">
+              <label for="member-edit-status">状态</label>
+              <select class="input select-input" id="member-edit-status" name="status">
+                <option value="active">启用</option>
+                <option value="disabled">禁用</option>
+              </select>
+            </div>
+            <div class="auth-row auth-row--inline">
+              <span class="auth-row-label">重置密码</span>
+              <button class="btn-ghost btn-sm" type="submit" form="member-reset-form" id="member-reset-btn">重置为随机密码</button>
+            </div>
+            <div class="auth-row">
+              <label class="check-inline"><input type="checkbox" id="member-edit-admin" name="is_admin" value="1">管理员身份</label>
+            </div>
+            <div class="card-foot">
+              <button class="btn-ghost" type="button" id="member-edit-cancel">取消</button>
+              <button class="btn-primary" type="submit">保存</button>
+            </div>
           </div>
-        </div>
-        <div class="auth-row auth-row--inline">
-          <label for="member-edit-status">状态</label>
-          <select class="input select-input" id="member-edit-status" name="status">
-            <option value="active">启用</option>
-            <option value="disabled">禁用</option>
-          </select>
-        </div>
-        <div class="auth-row auth-row--inline">
-          <span class="auth-row-label">重置密码</span>
-          <button class="btn-ghost btn-sm" type="submit" form="member-reset-form" id="member-reset-btn">重置为随机密码</button>
-        </div>
-        <div class="auth-row">
-          <label class="check-inline"><input type="checkbox" id="member-edit-admin" name="is_admin" value="1">管理员身份</label>
-        </div>
-        <div class="card-foot">
-          <button class="btn-ghost" type="button" id="member-edit-cancel">取消</button>
-          <button class="btn-primary" type="submit">保存</button>
+
+          <div class="group-editor-view" data-editor-view="member-edit-groups-picker" hidden>
+            <div class="picker-subhead">
+              <button class="btn-ghost btn-sm" type="button" data-editor-back>← 返回</button>
+              <span class="picker-subtitle">选择所属组</span>
+            </div>
+            <div class="group-picker">
+              <div class="group-picker-head">
+                <span class="group-picker-title">所属组</span>
+                <input class="input picker-search" type="search" placeholder="搜索组名..." data-picker-search="member-edit-group-picker" aria-label="搜索组">
+              </div>
+              <div class="picker-scroll" id="member-edit-group-picker">
+                {{range .GroupOptions}}
+                <label class="picker-item" data-search="{{.Name}}">
+                  <input type="checkbox" name="groups" value="{{.ID}}">
+                  <span class="picker-name">{{.Name}}</span>
+                </label>
+                {{else}}
+                <p class="muted">还没有组，请先在组管理中创建</p>
+                {{end}}
+              </div>
+              <div class="picker-foot">
+                <label class="check-inline"><input type="checkbox" data-picker-all="member-edit-group-picker">全选</label>
+                <button class="btn-primary btn-sm" type="button" data-editor-back>完成</button>
+              </div>
+            </div>
+          </div>
         </div>
       </form>
       <form id="member-reset-form" method="post" data-confirm="确定重置该用户的密码吗？重置后其旧密码和登录状态会失效。"></form>
     </div>
   </div>
 </div>
+
+{{if or .Notice .Error .ImportResult}}
+<div class="modal-backdrop" id="member-feedback-modal" hidden data-auto-open>
+  <div class="modal modal--sm" role="dialog" aria-modal="true" aria-labelledby="member-feedback-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="member-feedback-title">{{if .Error}}操作未完成{{else if .ImportResult}}导入结果{{else}}操作成功{{end}}</div>
+      </div>
+      <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+      {{if .Notice}}<p class="feedback-text">{{.Notice}}</p>{{end}}
+      {{with .ImportResult}}
+      <div class="import-result">
+        <strong>导入完成：</strong>共 {{.Total}} 行，成功 {{.Success}} 人，失败 {{len .Failures}} 行。
+        {{if .Failures}}<ul class="import-errors">{{range .Failures}}<li>{{.}}</li>{{end}}</ul>{{end}}
+      </div>
+      {{end}}
+      <div class="card-foot">
+        <button class="btn-primary" type="button" data-modal-close>知道了</button>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}
 {{end}}

@@ -297,16 +297,19 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 		fail("基础身份只能是学生或教师")
 		return
 	}
-	var teacherGroupIDs []int64
-	if role == domain.RoleTeacher {
-		seen := map[int64]bool{}
-		for _, raw := range r.PostForm["groups"] {
-			gid := parseID(raw)
-			if gid > 0 && !seen[gid] {
-				seen[gid] = true
-				teacherGroupIDs = append(teacherGroupIDs, gid)
-			}
+	var selectedGroupIDs []int64
+	seenGroups := map[int64]bool{}
+	for _, raw := range r.PostForm["groups"] {
+		gid := parseID(raw)
+		if gid > 0 && !seenGroups[gid] {
+			seenGroups[gid] = true
+			selectedGroupIDs = append(selectedGroupIDs, gid)
 		}
+	}
+	var teacherGroupIDs []int64
+	studentGroupID := groupID
+	if role == domain.RoleTeacher {
+		teacherGroupIDs = selectedGroupIDs
 		if len(teacherGroupIDs) == 0 {
 			fail("教师需要选择至少一个所属组")
 			return
@@ -323,16 +326,21 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 				return
 			}
 		}
-	} else if groupID > 0 {
-		ok, err := d.groupExists(r.Context(), groupID)
-		if err != nil {
-			d.Logger.Error("读取组失败", "error", err)
-			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
-			return
+	} else {
+		if len(selectedGroupIDs) > 0 {
+			studentGroupID = selectedGroupIDs[0]
 		}
-		if !ok {
-			fail("所选组不存在")
-			return
+		if studentGroupID > 0 {
+			ok, err := d.groupExists(r.Context(), studentGroupID)
+			if err != nil {
+				d.Logger.Error("读取组失败", "error", err)
+				d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+				return
+			}
+			if !ok {
+				fail("所选组不存在")
+				return
+			}
 		}
 	}
 	existing, err := d.Store.FindUserByUsername(r.Context(), username)
@@ -360,8 +368,8 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 		RoleCode:     role,
 	}
 	if role == domain.RoleStudent {
-		if groupID > 0 {
-			params.OrgUnitID = &groupID
+		if studentGroupID > 0 {
+			params.OrgUnitID = &studentGroupID
 		}
 	} else {
 		params.RoleGroupIDs = teacherGroupIDs
@@ -448,31 +456,40 @@ func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *d
 		}
 	}
 
+	var selectedGroupIDs []int64
+	seenGroups := map[int64]bool{}
+	for _, raw := range r.PostForm["groups"] {
+		gid := parseID(raw)
+		if gid > 0 && !seenGroups[gid] {
+			seenGroups[gid] = true
+			selectedGroupIDs = append(selectedGroupIDs, gid)
+		}
+	}
+
 	var studentGroupID *int64
-	if role == domain.RoleStudent && groupID > 0 {
-		ok, err := d.groupExists(r.Context(), groupID)
-		if err != nil {
-			d.Logger.Error("读取组失败", "error", err)
-			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
-			return
+	if role == domain.RoleStudent {
+		gid := groupID
+		if len(selectedGroupIDs) > 0 {
+			gid = selectedGroupIDs[0]
 		}
-		if !ok {
-			fail("所选组不存在")
-			return
+		if gid > 0 {
+			ok, err := d.groupExists(r.Context(), gid)
+			if err != nil {
+				d.Logger.Error("读取组失败", "error", err)
+				d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+				return
+			}
+			if !ok {
+				fail("所选组不存在")
+				return
+			}
+			studentGroupID = &gid
 		}
-		studentGroupID = &groupID
 	}
 
 	var selectedTeacherGroups []int64
 	if role == domain.RoleTeacher && roleChanged {
-		seen := map[int64]bool{}
-		for _, raw := range r.PostForm["groups"] {
-			gid := parseID(raw)
-			if gid > 0 && !seen[gid] {
-				seen[gid] = true
-				selectedTeacherGroups = append(selectedTeacherGroups, gid)
-			}
-		}
+		selectedTeacherGroups = selectedGroupIDs
 		if len(selectedTeacherGroups) == 0 {
 			selectedTeacherGroups = existingTeacherGroups
 		}
