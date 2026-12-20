@@ -6,6 +6,7 @@ services:
         VERSION: ${DAYPOST_VERSION:-dev}
         GO_IMAGE: ${DAYPOST_GO_IMAGE:-golang:1.26-alpine}
         RUNTIME_IMAGE: ${DAYPOST_RUNTIME_IMAGE:-gcr.io/distroless/static-debian12:nonroot}
+        GOPROXY: ${DAYPOST_GOPROXY:-https://proxy.golang.org,direct}
     image: daypost:${DAYPOST_VERSION:-dev}
     container_name: daypost
     restart: unless-stopped

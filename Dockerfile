@@ -9,6 +9,10 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot
 
 FROM ${GO_IMAGE} AS build
 
+# Go 模块代理可通过 build-arg 覆盖（国内构建可设为 https://goproxy.cn,direct）
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
 WORKDIR /src
 
 # 先只拷贝依赖清单，充分利用构建缓存
