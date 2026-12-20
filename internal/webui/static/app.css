@@ -215,16 +215,17 @@ textarea.tall{min-height:84px}
 .month-summary{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted)}
 .month-summary strong{font-size:17px;color:var(--ink);font-weight:700}
 
-/* ---------- 热力图（26 列 × 7 行，周日为一周第一天） ---------- */
+/* ---------- 热力图（36 列 × 7 行，周日为一周第一天） ---------- */
+/* 列宽随卡片宽度自适应：至少 12px，富余时均分撑满；容器放不下时横向滚动。 */
 .hm{display:flex;flex-direction:column;gap:10px}
 .hm-scroll{overflow-x:auto;padding-bottom:4px}
-.hm-months{display:grid;grid-auto-flow:column;grid-auto-columns:12px;column-gap:3px;margin-left:31px;height:16px}
+.hm-months{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(12px,1fr);column-gap:3px;margin-left:31px;height:16px}
 .hm-months span{font-size:11px;color:var(--muted);white-space:nowrap}
-.hm-body{display:flex;gap:7px}
-.hm-weekdays{display:grid;grid-template-rows:repeat(7,12px);row-gap:3px;width:24px;flex-shrink:0}
-.hm-weekdays span{font-size:10.5px;line-height:12px;color:var(--muted);white-space:nowrap}
-.hm-grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,12px);column-gap:3px;row-gap:3px;width:max-content}
-.hm-cell{width:12px;height:12px;border-radius:3px;display:block;background:var(--hm-0)}
+.hm-body{display:flex;gap:7px;align-items:stretch}
+.hm-weekdays{display:grid;grid-template-rows:repeat(7,1fr);row-gap:3px;width:24px;flex-shrink:0}
+.hm-weekdays span{font-size:10.5px;line-height:12px;color:var(--muted);white-space:nowrap;display:flex;align-items:center}
+.hm-grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(12px,1fr);column-gap:3px;row-gap:3px;flex:1 1 0;min-width:0}
+.hm-cell{width:100%;aspect-ratio:1/1;height:auto;border-radius:3px;display:block;background:var(--hm-0)}
 .hm-cell--empty{visibility:hidden}
 .hm-cell.lv1{background:var(--hm-1)}
 .hm-cell.lv2{background:var(--hm-2)}
@@ -432,16 +433,7 @@ a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px}
   .board-grid{grid-template-columns:1fr}
 }
 
-/* ---------- 教师首页：统计卡片 / 明细表 / 月份选择 ---------- */
-.month-pick{position:relative;margin-left:auto}
-.month-pick summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;border:1px solid var(--line-2);border-radius:8px;padding:6px 10px;font-size:12.5px;color:var(--ink-2);background:var(--surface);white-space:nowrap}
-.month-pick summary::-webkit-details-marker{display:none}
-.month-pick-icon{width:14px;height:14px;color:var(--muted)}
-.month-pick-chev{width:12px;height:12px;color:var(--muted)}
-.month-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(16,24,40,.14);padding:4px;min-width:140px;max-height:300px;overflow:auto}
-.month-option{display:block;padding:6px 10px;border-radius:6px;font-size:13px;color:var(--ink-2);white-space:nowrap}
-.month-option:hover,.month-option.is-active{background:var(--hover);color:var(--ink)}
-
+/* ---------- 教师首页：热力图 / 统计卡片 / 明细表 ---------- */
 .stat-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
 .stat-tile{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0;background:var(--surface)}
 .stat-icon{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--accent-soft);color:var(--accent)}
@@ -453,8 +445,7 @@ a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px}
 .stat-value{font-size:20px;font-weight:700;line-height:1.25;display:flex;align-items:baseline;gap:6px;white-space:nowrap}
 .stat-sub{font-size:11.5px;font-weight:500;color:var(--muted)}
 
-.hm-block .hm-meta{margin-bottom:8px}
-.hm-block{margin-bottom:4px}
+.hm-block{margin-bottom:20px}
 
 .detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:22px 0 10px;flex-wrap:wrap}
 .detail-title{font-size:14px;font-weight:600}
@@ -480,7 +471,10 @@ a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px}
 .pill--ok{background:#e6f6ec;color:#15803d}
 .pill--warn{background:#fdecec;color:#b91c1c}
 .pill--info{background:var(--accent-soft);color:var(--accent)}
+.pill--admin{background:#fef3c7;color:#b45309}
 .pill--muted{background:#eef1f5;color:var(--muted)}
+.check-inline{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink-2);white-space:nowrap;cursor:pointer}
+.check-inline input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
 .group-tag{display:inline-flex;align-items:center;font-size:12px;color:var(--ink-2);background:#f3f5f8;border:1px solid var(--line);border-radius:6px;padding:2px 8px;white-space:nowrap}
 .link-strong{font-size:12.5px;color:var(--accent);font-weight:500;background:none;border:0;padding:0;cursor:pointer}
 .link-strong:hover{text-decoration:underline}

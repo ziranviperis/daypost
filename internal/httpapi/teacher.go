@@ -28,13 +28,6 @@ type classOption struct {
 	Name string
 }
 
-// monthOption 是页面右上角月份选择里的一个月。
-type monthOption struct {
-	Label  string
-	URL    string
-	Active bool
-}
-
 // studentRow 是「学生提交明细」里的一行。
 type studentRow struct {
 	UserID      int64
@@ -217,28 +210,6 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 	data.HeatWeeks = heatWeeks
 	data.HeatCells = cells
 	data.HeatMonths = buildMonthLabels(start, loc)
-
-	// 右上角月份选择：列出热力图覆盖到的月份（新的在前），选择一个月份跳到该月最后一天
-	data.MonthPickLabel = fmt.Sprintf("%d 年 %d 月", dt.Year(), int(dt.Month()))
-	var opts []monthOption
-	cur := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, loc)
-	lastMonth := time.Date(todayTime.Year(), todayTime.Month(), 1, 0, 0, 0, 0, loc)
-	for !cur.After(lastMonth) {
-		target := cur.AddDate(0, 1, -1)
-		if target.After(todayTime) {
-			target = todayTime
-		}
-		opts = append(opts, monthOption{
-			Label:  fmt.Sprintf("%d 年 %d 月", cur.Year(), int(cur.Month())),
-			URL:    "/?d=" + target.Format(domain.DateLayout),
-			Active: cur.Year() == dt.Year() && cur.Month() == dt.Month(),
-		})
-		cur = cur.AddDate(0, 1, 0)
-	}
-	for i, j := 0, len(opts)-1; i < j; i, j = i+1, j-1 {
-		opts[i], opts[j] = opts[j], opts[i]
-	}
-	data.MonthOptions = opts
 	return nil
 }
 

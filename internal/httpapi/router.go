@@ -32,6 +32,8 @@ type Deps struct {
 	Debug        bool
 	SecureCookie bool
 	TrustProxy   bool
+	// AdminUser 是初始超级管理员账号的用户名，用于在成员管理中区分并保护它。
+	AdminUser string
 	// Scores 是 agent 评审的接入点，目前为 nil；接入后热力图按分数分档。
 	Scores ScoreFunc
 

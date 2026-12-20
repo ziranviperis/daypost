@@ -918,11 +918,37 @@
     });
   }
 
-  // 月份下拉：点外面关闭
-  var monthPick = document.getElementById('month-pick');
-  if (monthPick) {
-    document.addEventListener('click', function (e) {
-      if (!monthPick.contains(e.target)) monthPick.open = false;
+  // 组管理：编辑分组以居中弹窗打开，不替换现有卡片
+  var groupEditBackdrop = document.getElementById('group-edit-backdrop');
+  if (groupEditBackdrop) {
+    var groupEditTrigger = null;
+    var closeGroupEdit = function () {
+      if (groupEditBackdrop.hidden) return;
+      groupEditBackdrop.hidden = true;
+      document.body.style.overflow = '';
+      if (groupEditTrigger && groupEditTrigger.focus) groupEditTrigger.focus();
+    };
+    var openGroupEdit = function (trigger) {
+      groupEditTrigger = trigger || null;
+      groupEditBackdrop.hidden = false;
+      document.body.style.overflow = 'hidden';
+      var closeBtn = groupEditBackdrop.querySelector('[data-close-group-edit]');
+      if (closeBtn) closeBtn.focus();
+    };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-open-group-edit]'), function (trigger) {
+      trigger.addEventListener('click', function (e) {
+        e.preventDefault();
+        openGroupEdit(trigger);
+      });
+    });
+    Array.prototype.forEach.call(groupEditBackdrop.querySelectorAll('[data-close-group-edit]'), function (btn) {
+      btn.addEventListener('click', closeGroupEdit);
+    });
+    groupEditBackdrop.addEventListener('click', function (e) {
+      if (e.target === groupEditBackdrop) closeGroupEdit();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeGroupEdit();
     });
   }
 })();

@@ -42,7 +42,7 @@
             <span class="group-main-count">{{len .Members}} 名成员</span>
           </div>
           <div class="group-actions">
-            <a class="btn-ghost btn-sm" href="{{.EditURL}}">编辑</a>
+            <a class="btn-ghost btn-sm" href="{{.EditURL}}" data-open-group-edit>编辑</a>
             <button class="link-btn danger-btn" type="button" data-stub>删除</button>
           </div>
         </div>
@@ -66,4 +66,79 @@
     </div>
   </div>
 </section>
+
+{{with .Edit}}
+<div class="modal-backdrop" id="group-edit-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="group-edit-title">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title" id="group-edit-title">编辑分组</div>
+        <div class="modal-sub">{{.GroupName}}</div>
+      </div>
+      <button class="modal-close" type="button" data-close-group-edit aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <form class="auth-form settings-form" data-stub>
+        <div class="auth-row">
+          <label for="group-edit-name">组名</label>
+          <input class="input" id="group-edit-name" name="name" value="{{.GroupName}}" maxlength="50">
+        </div>
+      </form>
+
+      <div class="divider"></div>
+
+      <div class="group-label">成员</div>
+      {{if .Members}}
+      <ul class="member-list">
+        {{range .Members}}
+        <li class="member-row">
+          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+          <span class="member-name">{{.DisplayName}}</span>
+          <span class="member-username">{{.Username}}</span>
+          <button class="link-btn danger-btn" type="button" data-stub>移出</button>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="muted">组里还没有成员</p>
+      {{end}}
+      <form class="inline-form add-form" data-stub>
+        <input class="input" name="username" placeholder="输入学生账号" maxlength="50">
+        <button class="btn-ghost" type="submit">添加成员</button>
+      </form>
+
+      <div class="divider"></div>
+
+      <div class="group-label">教师</div>
+      {{if .Teachers}}
+      <ul class="member-list">
+        {{range .Teachers}}
+        <li class="member-row">
+          <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+          <span class="member-name">{{.DisplayName}}</span>
+          <span class="member-username">{{.Username}}</span>
+          {{if $.Edit.CanAssignTeacher}}
+          <button class="link-btn danger-btn" type="button" data-stub>撤销</button>
+          {{end}}
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="muted">还没有分配教师</p>
+      {{end}}
+      {{if .CanAssignTeacher}}
+      <form class="inline-form add-form" data-stub>
+        <input class="input" name="username" placeholder="输入教师账号" maxlength="50">
+        <button class="btn-ghost" type="submit">设为组教师</button>
+      </form>
+      {{end}}
+
+      <div class="card-foot">
+        <button class="btn-ghost" type="button" data-close-group-edit>取消</button>
+        <button class="btn-primary" type="button" data-stub>保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+{{end}}
 {{end}}

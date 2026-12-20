@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type groupPageData struct {
 	baseData
 	Groups    []groupListItem
 	Detail    *groupDetailView
+	Edit      *groupEditData
 	CanCreate bool
 	Error     string
 }
@@ -45,10 +47,10 @@ type groupEditData struct {
 	BackURL          string
 }
 
-func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupListItem, *groupDetailView, error) {
+func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupListItem, *groupDetailView, *groupEditData, error) {
 	groups, err := d.Store.GroupsForUser(r.Context(), user)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	selectedID, _ := strconv.ParseInt(r.URL.Query().Get("g"), 10, 64)
@@ -65,10 +67,11 @@ func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupListIt
 
 	items := make([]groupListItem, 0, len(groups))
 	var detail *groupDetailView
+	var edit *groupEditData
 	for _, g := range groups {
 		members, err := d.Store.GroupMembers(r.Context(), g.ID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		items = append(items, groupListItem{
 			ID:          g.ID,
@@ -90,13 +93,17 @@ func (d Deps) buildGroupsData(r *http.Request, user *domain.User) ([]groupListIt
 				})
 			}
 			detail = dv
+			edit, err = d.loadGroupEditData(r.Context(), user, g.ID, g.Name)
+			if err != nil {
+				return nil, nil, nil, err
+			}
 		}
 	}
-	return items, detail, nil
+	return items, detail, edit, nil
 }
 
 func (d Deps) renderGroups(w http.ResponseWriter, r *http.Request, user *domain.User, errMsg string, status int) {
-	items, detail, err := d.buildGroupsData(r, user)
+	items, detail, edit, err := d.buildGroupsData(r, user)
 	if err != nil {
 		d.Logger.Error("读取组数据失败", "error", err)
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
@@ -106,6 +113,7 @@ func (d Deps) renderGroups(w http.ResponseWriter, r *http.Request, user *domain.
 		baseData:  d.base(user, "组管理", "groups"),
 		Groups:    items,
 		Detail:    detail,
+		Edit:      edit,
 		CanCreate: user.HasPermission(domain.PermAdminUsers),
 		Error:     errMsg,
 	}
@@ -120,7 +128,39 @@ func (d Deps) handleGroupsPage(w http.ResponseWriter, r *http.Request, user *dom
 	d.renderGroups(w, r, user, "", http.StatusOK)
 }
 
-// handleGroupEditPage 渲染「编辑分组」页（前端先行：表单暂不提交）。
+// loadGroupEditData 读取编辑分组所需的数据（组管理弹窗与独立页面共用）。
+func (d Deps) loadGroupEditData(ctx context.Context, user *domain.User, groupID int64, groupName string) (*groupEditData, error) {
+	members, err := d.Store.GroupMembers(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	teachers, err := d.Store.GroupTeachers(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+
+	data := &groupEditData{
+		GroupID:          groupID,
+		GroupName:        groupName,
+		CanAssignTeacher: user.HasPermission(domain.PermAdminUsers),
+		BackURL:          "/groups?g=" + strconv.FormatInt(groupID, 10),
+	}
+	for _, m := range members {
+		data.Members = append(data.Members, memberRow{
+			UserID: m.ID, Username: m.Username, DisplayName: m.DisplayName,
+			Avatar: webui.AvatarSVG(m.Username),
+		})
+	}
+	for _, t := range teachers {
+		data.Teachers = append(data.Teachers, memberRow{
+			UserID: t.ID, Username: t.Username, DisplayName: t.DisplayName,
+			Avatar: webui.AvatarSVG(t.Username),
+		})
+	}
+	return data, nil
+}
+
+// handleGroupEditPage 渲染「编辑分组」独立页（组管理弹窗的直达兜底；前端先行，表单暂不提交）。
 func (d Deps) handleGroupEditPage(w http.ResponseWriter, r *http.Request, user *domain.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -142,39 +182,14 @@ func (d Deps) handleGroupEditPage(w http.ResponseWriter, r *http.Request, user *
 		return
 	}
 
-	members, err := d.Store.GroupMembers(r.Context(), id)
+	edit, err := d.loadGroupEditData(r.Context(), user, group.ID, group.Name)
 	if err != nil {
-		d.Logger.Error("读取组成员失败", "error", err)
+		d.Logger.Error("读取组编辑数据失败", "error", err)
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
 	}
-	teachers, err := d.Store.GroupTeachers(r.Context(), id)
-	if err != nil {
-		d.Logger.Error("读取组教师失败", "error", err)
-		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
-		return
-	}
-
-	data := groupEditData{
-		baseData:         d.base(user, "编辑分组", "groups"),
-		GroupID:          group.ID,
-		GroupName:        group.Name,
-		CanAssignTeacher: user.HasPermission(domain.PermAdminUsers),
-		BackURL:          "/groups?g=" + strconv.FormatInt(group.ID, 10),
-	}
-	for _, m := range members {
-		data.Members = append(data.Members, memberRow{
-			UserID: m.ID, Username: m.Username, DisplayName: m.DisplayName,
-			Avatar: webui.AvatarSVG(m.Username),
-		})
-	}
-	for _, t := range teachers {
-		data.Teachers = append(data.Teachers, memberRow{
-			UserID: t.ID, Username: t.Username, DisplayName: t.DisplayName,
-			Avatar: webui.AvatarSVG(t.Username),
-		})
-	}
-	d.renderPage(w, http.StatusOK, "groupedit", data)
+	edit.baseData = d.base(user, "编辑分组", "groups")
+	d.renderPage(w, http.StatusOK, "groupedit", edit)
 }
 
 func (d Deps) handleGroupCreate(w http.ResponseWriter, r *http.Request, user *domain.User) {

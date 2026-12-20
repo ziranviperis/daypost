@@ -9,14 +9,20 @@ import (
 	"daypost/internal/webui"
 )
 
+type roleBadge struct {
+	Name string
+	Kind string // "" | "admin"
+}
+
 type memberUserRow struct {
 	ID          int64
 	Username    string
 	DisplayName string
 	Avatar      template.HTML
-	Roles       []string
+	Roles       []roleBadge
 	GroupName   string
 	Active      bool
+	SuperAdmin  bool
 }
 
 type membersPageData struct {
@@ -67,14 +73,40 @@ func (d Deps) handleMembersPage(w http.ResponseWriter, r *http.Request, user *do
 			DisplayName: u.DisplayName,
 			Avatar:      webui.AvatarSVG(u.Username),
 			Active:      u.Status == domain.UserActive,
+			SuperAdmin:  d.AdminUser != "" && u.Username == d.AdminUser,
+		}
+		// 身份可以叠加（例如学生 + 管理员）：按身份去重展示，管理员排最后
+		seen := map[string]bool{}
+		for _, role := range u.Roles {
+			seen[role.Code] = true
+		}
+		codes := make([]string, 0, len(seen))
+		for _, code := range []string{domain.RoleStudent, domain.RoleTeacher, domain.RoleAdmin} {
+			if seen[code] {
+				codes = append(codes, code)
+				delete(seen, code)
+			}
 		}
 		for _, role := range u.Roles {
-			name := roleNames[role.Code]
-			if name == "" {
-				name = role.Code
+			if seen[role.Code] {
+				codes = append(codes, role.Code)
+				delete(seen, role.Code)
 			}
-			row.Roles = append(row.Roles, name)
-			counts[role.Code]++
+		}
+		for _, code := range codes {
+			name := roleNames[code]
+			kind := ""
+			if code == domain.RoleAdmin {
+				kind = "admin"
+				if row.SuperAdmin {
+					name = "超级管理员"
+				}
+			}
+			if name == "" {
+				name = code
+			}
+			row.Roles = append(row.Roles, roleBadge{Name: name, Kind: kind})
+			counts[code]++
 		}
 		if u.OrgUnitID != nil {
 			row.GroupName = groupName[*u.OrgUnitID]

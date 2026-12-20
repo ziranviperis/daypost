@@ -87,14 +87,12 @@ type homeData struct {
 	BoardDateLabel string
 	CanCreateGroup bool
 
-	// 教师首页：统计卡片 + 学生提交明细 + 月份选择
+	// 教师首页：统计卡片 + 学生提交明细
 	TeacherStats   []statTile
 	DetailRows     []studentRow
 	ClassOptions   []classOption
 	StudentTotal   int
 	SubmittedTotal int
-	MonthPickLabel string
-	MonthOptions   []monthOption
 }
 
 // 热力图列数：填满卡片宽度并右侧留出一列空余。

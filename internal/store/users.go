@@ -104,7 +104,9 @@ type CreateUserParams struct {
 	PasswordHash string
 	PasswordAlgo string
 	RoleCode     string
-	OrgUnitID    *int64
+	// ExtraRoles 是附加的全局角色：管理员是独立身份，可与学生/教师并存。
+	ExtraRoles []string
+	OrgUnitID  *int64
 	// RoleGroupID 非空时角色只在该组内生效（教师分组），为空表示全局角色。
 	RoleGroupID *int64
 }
@@ -135,6 +137,16 @@ func (s *Store) CreateUser(ctx context.Context, p CreateUserParams) (int64, erro
 		`INSERT INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, ?)`,
 		id, p.RoleCode, p.RoleGroupID); err != nil {
 		return 0, fmt.Errorf("授予角色失败: %w", err)
+	}
+	for _, code := range p.ExtraRoles {
+		if code == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO user_roles (user_id, role_code, group_id) VALUES (?, ?, NULL)`,
+			id, code); err != nil {
+			return 0, fmt.Errorf("授予附加角色失败: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("提交事务失败: %w", err)

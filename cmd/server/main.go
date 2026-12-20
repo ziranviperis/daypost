@@ -158,6 +158,7 @@ func run() error {
 		Debug:        cfg.Debug,
 		SecureCookie: cfg.SecureCookie,
 		TrustProxy:   cfg.TrustProxy,
+		AdminUser:    cfg.AdminUser,
 	})
 
 	server := &http.Server{
@@ -210,8 +211,8 @@ func run() error {
 
 // seedUsers 在库中没有任何用户时创建初始账号。
 //
-// 非 debug：用 DAYPOST_ADMIN_PASSWORD 创建管理员，未设置则直接报错。
-// debug：额外创建 stu1 / teacher1 两个演示账号，口令与账号相同。
+// 非 debug：用 DAYPOST_ADMIN_PASSWORD 创建超级管理员，未设置则直接报错。
+// debug：额外创建演示账号，口令与账号相同；其中 stu4 同时是学生与管理员，admin 是超级管理员。
 func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *config.Config, logger *slog.Logger) error {
 	count, err := st.CountUsers(ctx)
 	if err != nil {
@@ -230,7 +231,7 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 		orgUnit = &orgUnitID
 	}
 
-	create := func(username, password, displayName, role string, org *int64, roleGroup *int64) error {
+	create := func(username, password, displayName, role string, extraRoles []string, org *int64, roleGroup *int64) error {
 		hash, err := hasher.Hash(password)
 		if err != nil {
 			return err
@@ -241,6 +242,7 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 			PasswordHash: hash,
 			PasswordAlgo: auth.Algorithm,
 			RoleCode:     role,
+			ExtraRoles:   extraRoles,
 			OrgUnitID:    org,
 			RoleGroupID:  roleGroup,
 		})
@@ -264,30 +266,34 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 
 		demos := []struct {
 			username, password, displayName, role string
+			extraRoles                            []string
 			org                                   *int64
 			roleGroup                             *int64
 		}{
-			{"stu1", "stu1", "学生 stu1", domain.RoleStudent, &groupA, nil},
-			{"stu2", "stu2", "学生 stu2", domain.RoleStudent, &groupA, nil},
-			{"stu3", "stu3", "学生 stu3", domain.RoleStudent, &groupA, nil},
-			{"stu4", "stu4", "学生 stu4", domain.RoleStudent, &groupB, nil},
-			{"teacher1", "teacher1", "教师 teacher1", domain.RoleTeacher, orgUnit, &groupA},
-			{"admin", "admin", "管理员", domain.RoleAdmin, orgUnit, nil},
+			{"stu1", "stu1", "学生 stu1", domain.RoleStudent, nil, &groupA, nil},
+			{"stu2", "stu2", "学生 stu2", domain.RoleStudent, nil, &groupA, nil},
+			{"stu3", "stu3", "学生 stu3", domain.RoleStudent, nil, &groupA, nil},
+			// stu4 同时拥有管理员身份：管理员不是与学生/教师互斥的角色
+			{"stu4", "stu4", "学生 stu4", domain.RoleStudent, []string{domain.RoleAdmin}, &groupB, nil},
+			{"teacher1", "teacher1", "教师 teacher1", domain.RoleTeacher, nil, orgUnit, &groupA},
+			// admin 是独立的超级管理员账号
+			{"admin", "admin", "管理员", domain.RoleAdmin, nil, orgUnit, nil},
 		}
 		for _, demo := range demos {
-			if err := create(demo.username, demo.password, demo.displayName, demo.role, demo.org, demo.roleGroup); err != nil {
+			if err := create(demo.username, demo.password, demo.displayName, demo.role, demo.extraRoles, demo.org, demo.roleGroup); err != nil {
 				return err
 			}
 		}
 		logger.Info("debug 模式已创建演示账号（口令与账号相同）",
-			"students", "stu1..stu4", "teacher", "teacher1/teacher1（A 组）", "admin", "admin/admin")
+			"students", "stu1..stu4", "teacher", "teacher1/teacher1（A 组）",
+			"student_admin", "stu4/stu4", "super_admin", "admin/admin")
 		return nil
 	}
 
 	if strings.TrimSpace(cfg.AdminPassword) == "" {
 		return fmt.Errorf("首次启动需要设置 DAYPOST_ADMIN_PASSWORD 以创建初始管理员账号")
 	}
-	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin, orgUnit, nil)
+	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin, nil, orgUnit, nil)
 }
 
 // janitor 定期清理过期会话与孤儿附件。

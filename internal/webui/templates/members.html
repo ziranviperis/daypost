@@ -31,13 +31,14 @@
       <input class="input" name="username" placeholder="用户名" maxlength="50">
       <input class="input" name="display_name" placeholder="显示名" maxlength="50">
       <input class="input" name="password" type="password" placeholder="初始密码">
-      <select class="input select-input" name="role" aria-label="角色">
-        <option>学生</option><option>教师</option><option>管理员</option>
+      <select class="input select-input" name="role" aria-label="基础身份">
+        <option value="student">学生</option><option value="teacher">教师</option>
       </select>
       <select class="input select-input" name="group" aria-label="所属组">
         <option value="0">未分组</option>
         {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
+      <label class="check-inline"><input type="checkbox" name="is_admin" value="1">管理员身份</label>
       <button class="btn-ghost" type="submit">保存</button>
     </form>
 
@@ -50,7 +51,7 @@
     <div class="table-wrap">
       <table class="detail-table" id="member-table">
         <thead>
-          <tr><th>用户</th><th>角色</th><th>所属组</th><th>状态</th><th>操作</th></tr>
+          <tr><th>用户</th><th>身份</th><th>所属组</th><th>状态</th><th>操作</th></tr>
         </thead>
         <tbody>
           {{range .Rows}}
@@ -64,12 +65,12 @@
                 </span>
               </span>
             </td>
-            <td>{{range .Roles}}<span class="pill pill--info">{{.}}</span> {{end}}</td>
+            <td>{{range .Roles}}<span class="pill {{if eq .Kind "admin"}}pill--admin{{else}}pill--info{{end}}">{{.Name}}</span> {{end}}</td>
             <td>{{if .GroupName}}<span class="group-tag">{{.GroupName}}</span>{{else}}<span class="cell-empty">—</span>{{end}}</td>
             <td>{{if .Active}}<span class="pill pill--ok">启用</span>{{else}}<span class="pill pill--muted">禁用</span>{{end}}</td>
             <td class="cell-actions">
               <button class="link-strong" type="button" data-stub>编辑</button>
-              <button class="link-btn danger-btn" type="button" data-stub>删除</button>
+              {{if not .SuperAdmin}}<button class="link-btn danger-btn" type="button" data-stub>删除</button>{{end}}
             </td>
           </tr>
           {{end}}

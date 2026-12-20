@@ -129,6 +129,7 @@ func newHarness(t *testing.T) *harness {
 		Logger:       testLogger(),
 		Version:      "test",
 		SecureCookie: false,
+		AdminUser:    "admin",
 	})
 
 	server := httptest.NewServer(router)
@@ -664,9 +665,33 @@ func TestGroupEditAndMembersPages(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("管理员应能打开成员管理页，实际 %d", response.StatusCode)
 	}
-	for _, want := range []string{"成员管理", "stu1", "teacher1"} {
+	for _, want := range []string{"成员管理", "stu1", "teacher1", "超级管理员"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("成员管理页应包含 %q", want)
 		}
+	}
+
+	// 管理员是独立身份，可与学生身份叠加
+	dualHash, err := hasher.Hash(testPassword)
+	if err != nil {
+		t.Fatalf("计算叠加身份用户口令哈希失败: %v", err)
+	}
+	dualID, err := h.store.CreateUser(context.Background(), store.CreateUserParams{
+		Username:     "dual",
+		DisplayName:  "dual",
+		PasswordHash: dualHash,
+		PasswordAlgo: auth.Algorithm,
+		RoleCode:     domain.RoleStudent,
+		ExtraRoles:   []string{domain.RoleAdmin},
+	})
+	if err != nil {
+		t.Fatalf("创建叠加身份用户失败: %v", err)
+	}
+	roles, err := h.store.RolesForUser(context.Background(), dualID)
+	if err != nil {
+		t.Fatalf("读取叠加身份用户角色失败: %v", err)
+	}
+	if len(roles) != 2 {
+		t.Fatalf("叠加身份用户应有 2 个角色，实际 %+v", roles)
 	}
 }
