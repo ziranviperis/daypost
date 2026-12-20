@@ -952,3 +952,46 @@
     });
   }
 })();
+
+// ---------- 热力图：列宽固定，按卡片宽度自动决定显示多少列 ----------
+(function () {
+  var COL_PITCH = 15; // 12px 单元格 + 3px 列间距
+  var GUTTER = 31; // 24px 星期标签列 + 7px 间距
+  var scrolls = document.querySelectorAll('.hm-scroll');
+  if (!scrolls.length) return;
+
+  function layout(scroll) {
+    var grid = scroll.querySelector('.hm-grid');
+    var months = scroll.querySelector('.hm-months');
+    if (!grid || !months) return;
+    var cells = grid.children;
+    var labels = months.children;
+    var total = Math.floor(cells.length / 7);
+    if (total === 0) return;
+    var avail = scroll.clientWidth - GUTTER;
+    var visible = Math.floor((avail + 3) / COL_PITCH);
+    if (visible < 1) visible = 1;
+    if (visible > total) visible = total;
+    var hiddenCols = total - visible;
+    for (var c = 0; c < total; c++) {
+      var hide = c < hiddenCols;
+      for (var r = 0; r < 7; r++) {
+        var cell = cells[c * 7 + r];
+        if (cell) cell.hidden = hide;
+      }
+    }
+    for (var i = 0; i < labels.length; i++) {
+      labels[i].hidden = i < hiddenCols;
+    }
+  }
+
+  var relayout = function () {
+    Array.prototype.forEach.call(scrolls, layout);
+  };
+  relayout();
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(relayout, 60);
+  });
+})();

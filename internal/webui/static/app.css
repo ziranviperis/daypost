@@ -215,17 +215,17 @@ textarea.tall{min-height:84px}
 .month-summary{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted)}
 .month-summary strong{font-size:17px;color:var(--ink);font-weight:700}
 
-/* ---------- 热力图（36 列 × 7 行，周日为一周第一天） ---------- */
-/* 列宽随卡片宽度自适应：至少 12px，富余时均分撑满；容器放不下时横向滚动。 */
+/* ---------- 热力图（最多 56 列 × 7 行，周日为一周第一天） ---------- */
+/* 列宽固定 12px；脚本按卡片宽度自动隐藏更早的列，从而自动决定可见列数。 */
 .hm{display:flex;flex-direction:column;gap:10px}
 .hm-scroll{overflow-x:auto;padding-bottom:4px}
-.hm-months{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(12px,1fr);column-gap:3px;margin-left:31px;height:16px}
+.hm-months{display:grid;grid-auto-flow:column;grid-auto-columns:12px;column-gap:3px;margin-left:31px;height:16px}
 .hm-months span{font-size:11px;color:var(--muted);white-space:nowrap}
-.hm-body{display:flex;gap:7px;align-items:stretch}
-.hm-weekdays{display:grid;grid-template-rows:repeat(7,1fr);row-gap:3px;width:24px;flex-shrink:0}
-.hm-weekdays span{font-size:10.5px;line-height:12px;color:var(--muted);white-space:nowrap;display:flex;align-items:center}
-.hm-grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(12px,1fr);column-gap:3px;row-gap:3px;flex:1 1 0;min-width:0}
-.hm-cell{width:100%;aspect-ratio:1/1;height:auto;border-radius:3px;display:block;background:var(--hm-0)}
+.hm-body{display:flex;gap:7px}
+.hm-weekdays{display:grid;grid-template-rows:repeat(7,12px);row-gap:3px;width:24px;flex-shrink:0}
+.hm-weekdays span{font-size:10.5px;line-height:12px;color:var(--muted);white-space:nowrap}
+.hm-grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,12px);column-gap:3px;row-gap:3px;width:max-content}
+.hm-cell{width:12px;height:12px;border-radius:3px;display:block;background:var(--hm-0)}
 .hm-cell--empty{visibility:hidden}
 .hm-cell.lv1{background:var(--hm-1)}
 .hm-cell.lv2{background:var(--hm-2)}

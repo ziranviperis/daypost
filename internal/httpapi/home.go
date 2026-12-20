@@ -95,10 +95,11 @@ type homeData struct {
 	SubmittedTotal int
 }
 
-// 热力图列数：填满卡片宽度并右侧留出一列空余。
-// 26 周 = 半年；多出来的列（更早的日期）用 Fade 类渐变淡出。
+// 热力图最多渲染 heatWeeks 列（56 周 ≈ 一年），单元格宽度固定；
+// 前端会按卡片宽度自动保留最近放得下的列，复用时不需再指定列数或列宽。
+// 26 周 = 半年；更早的列用 Fade 类渐变淡出。
 const (
-	heatWeeks     = 36 // 与 CSS 里的 repeat(36, 12px) 对应
+	heatWeeks     = 56
 	heatHalfWeeks = 26 // 「近半年」
 )
 
