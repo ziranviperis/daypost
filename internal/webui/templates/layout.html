@@ -49,6 +49,7 @@
       <div class="um-divider"></div>
       <button class="um-item" type="button" id="um-recent-toggle">账号快捷切换</button>
       <div class="um-recent" id="um-recent" hidden></div>
+      {{if .CanManageMembers}}<a class="um-item" href="/members">成员管理</a>{{end}}
       <a class="um-item" href="/settings">设置</a>
       <form method="post" action="/logout" class="um-form">
         <button class="um-item" type="submit">退出登录</button>

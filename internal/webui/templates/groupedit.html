@@ -1,0 +1,75 @@
+{{define "content"}}
+<section class="card">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </div>
+    <div>
+      <h1 class="card-title">编辑分组</h1>
+      <p class="card-sub">{{.GroupName}}</p>
+    </div>
+    <a class="btn-ghost back-btn" href="{{.BackURL}}">返回</a>
+  </header>
+  <div class="card-body">
+    <form class="auth-form settings-form" data-stub>
+      <div class="auth-row">
+        <label for="group-name">组名</label>
+        <input class="input" id="group-name" name="name" value="{{.GroupName}}" maxlength="50">
+      </div>
+    </form>
+
+    <div class="divider"></div>
+
+    <div class="group-label">成员</div>
+    {{if .Members}}
+    <ul class="member-list">
+      {{range .Members}}
+      <li class="member-row">
+        <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+        <span class="member-name">{{.DisplayName}}</span>
+        <span class="member-username">{{.Username}}</span>
+        <button class="link-btn danger-btn" type="button" data-stub>移出</button>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">组里还没有成员</p>
+    {{end}}
+    <form class="inline-form add-form" data-stub>
+      <input class="input" name="username" placeholder="输入学生账号" maxlength="50">
+      <button class="btn-ghost" type="submit">添加成员</button>
+    </form>
+
+    <div class="divider"></div>
+
+    <div class="group-label">教师</div>
+    {{if .Teachers}}
+    <ul class="member-list">
+      {{range .Teachers}}
+      <li class="member-row">
+        <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+        <span class="member-name">{{.DisplayName}}</span>
+        <span class="member-username">{{.Username}}</span>
+        {{if $.CanAssignTeacher}}
+        <button class="link-btn danger-btn" type="button" data-stub>撤销</button>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">还没有分配教师</p>
+    {{end}}
+    {{if .CanAssignTeacher}}
+    <form class="inline-form add-form" data-stub>
+      <input class="input" name="username" placeholder="输入教师账号" maxlength="50">
+      <button class="btn-ghost" type="submit">设为组教师</button>
+    </form>
+    {{end}}
+
+    <div class="card-foot">
+      <a class="btn-ghost" href="{{.BackURL}}">取消</a>
+      <button class="btn-primary" type="button" data-stub>保存</button>
+    </div>
+  </div>
+</section>
+{{end}}

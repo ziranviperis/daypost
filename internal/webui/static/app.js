@@ -853,3 +853,76 @@
     }
   });
 })();
+
+// ---------- 前端先行页面的占位交互（数据提交暂未接入） ----------
+(function () {
+  // 标记了 data-stub 的表单只做视觉反馈，不真正提交
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (form && form.hasAttribute && form.hasAttribute('data-stub')) {
+      e.preventDefault();
+    }
+  });
+
+  // 教师首页：学生提交明细筛选（按组 + 搜索）
+  var detailTable = document.querySelector('.detail-table[data-filterable]');
+  var groupFilter = document.getElementById('group-filter');
+  var studentSearch = document.getElementById('student-search');
+  if (detailTable && groupFilter && studentSearch) {
+    var applyDetailFilter = function () {
+      var gid = groupFilter.value;
+      var q = (studentSearch.value || '').trim().toLowerCase();
+      Array.prototype.forEach.call(detailTable.querySelectorAll('tbody tr[data-group-id]'), function (tr) {
+        var okGroup = gid === '0' || tr.getAttribute('data-group-id') === gid;
+        var okText = !q || (tr.getAttribute('data-search') || '').toLowerCase().indexOf(q) >= 0;
+        tr.hidden = !(okGroup && okText);
+      });
+    };
+    groupFilter.addEventListener('change', applyDetailFilter);
+    studentSearch.addEventListener('input', applyDetailFilter);
+  }
+
+  // 成员管理：搜索 + 「添加用户」展开表单
+  var memberTable = document.getElementById('member-table');
+  var memberSearch = document.getElementById('member-search');
+  if (memberTable && memberSearch) {
+    memberSearch.addEventListener('input', function () {
+      var q = (memberSearch.value || '').trim().toLowerCase();
+      Array.prototype.forEach.call(memberTable.querySelectorAll('tbody tr[data-search]'), function (tr) {
+        tr.hidden = q !== '' && (tr.getAttribute('data-search') || '').toLowerCase().indexOf(q) < 0;
+      });
+    });
+  }
+  var addUserToggle = document.getElementById('add-user-toggle');
+  var addUserForm = document.getElementById('add-user-form');
+  if (addUserToggle && addUserForm) {
+    addUserToggle.addEventListener('click', function () {
+      addUserForm.hidden = !addUserForm.hidden;
+    });
+  }
+
+  // 组管理：新建组表单展开
+  var groupForm = document.getElementById('new-group-form');
+  if (groupForm) {
+    ['new-group-toggle', 'new-group-toggle-2'].forEach(function (id) {
+      var btn = document.getElementById(id);
+      if (btn) {
+        btn.addEventListener('click', function () {
+          groupForm.hidden = !groupForm.hidden;
+          if (!groupForm.hidden) {
+            var input = groupForm.querySelector('input');
+            if (input) input.focus();
+          }
+        });
+      }
+    });
+  }
+
+  // 月份下拉：点外面关闭
+  var monthPick = document.getElementById('month-pick');
+  if (monthPick) {
+    document.addEventListener('click', function (e) {
+      if (!monthPick.contains(e.target)) monthPick.open = false;
+    });
+  }
+})();

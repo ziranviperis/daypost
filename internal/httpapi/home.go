@@ -81,21 +81,20 @@ type homeData struct {
 	MonthSubmitted int
 	MonthTotal     int
 
-	// 教师/管理员首页：按组看某一天的提交情况
+	// 教师/管理员首页：日报提交情况
 	TeacherMode    bool
 	BoardDate      string
 	BoardDateLabel string
-	BoardPrevURL   string
-	BoardNextURL   string
-	BoardTodayURL  string
-	Groups         []groupBoard
 	CanCreateGroup bool
 
-	// 教师首页左侧日历：按天显示全体学生的提交情况圆点
-	CalMonthTitle string
-	CalPrevURL    string
-	CalNextURL    string
-	CalCells      []teacherDayCell
+	// 教师首页：统计卡片 + 学生提交明细 + 月份选择
+	TeacherStats   []statTile
+	DetailRows     []studentRow
+	ClassOptions   []classOption
+	StudentTotal   int
+	SubmittedTotal int
+	MonthPickLabel string
+	MonthOptions   []monthOption
 }
 
 // 热力图列数：填满卡片宽度并右侧留出一列空余。
@@ -222,30 +221,8 @@ func (d Deps) fillHeatmap(r *http.Request, data *homeData, user *domain.User, to
 		}
 	}
 
-	// 月份标签：只有当这个月的开头落在范围内（不是被左边界截掉半截的月份）才标；
-	// 还没过完的当月照常标。另外块太窄放不下标签也不标。
-	months := make([]string, heatWeeks)
-	loc := todayTime.Location()
-	startDate := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
-	for w := 0; w < heatWeeks; {
-		first := start.AddDate(0, 0, w*7)
-		month := first.Month()
-		end := w + 1
-		for end < heatWeeks && start.AddDate(0, 0, end*7).Month() == month {
-			end++
-		}
-		monthStart := time.Date(first.Year(), month, 1, 0, 0, 0, 0, loc)
-		// 「快要消失」的月份（左边界被截断，月初不在范围内）不标
-		truncated := monthStart.Before(startDate)
-		need := 2
-		if month >= 10 {
-			need = 3 // 「10 月」比「6 月」宽，多要一列
-		}
-		if !truncated && end-w >= need {
-			months[w] = fmt.Sprintf("%d 月", int(month))
-		}
-		w = end
-	}
+	// 月份标签
+	months := buildMonthLabels(start, todayTime.Location())
 
 	// 本月提交情况
 	monthDays := time.Date(todayTime.Year(), todayTime.Month()+1, 0, 0, 0, 0, 0, todayTime.Location()).Day()
@@ -265,6 +242,32 @@ func (d Deps) fillHeatmap(r *http.Request, data *homeData, user *domain.User, to
 	data.MonthSubmitted = monthSubmitted
 	data.MonthTotal = monthDays
 	return submitted, nil
+}
+
+// buildMonthLabels 为热力图的列生成月份标签：只有当该月开头落在范围内
+// （不是被左边界截断的月份）且块宽放得下标签时才标；还没过完的当月照常标。
+func buildMonthLabels(start time.Time, loc *time.Location) []string {
+	months := make([]string, heatWeeks)
+	startDate := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+	for w := 0; w < heatWeeks; {
+		first := start.AddDate(0, 0, w*7)
+		month := first.Month()
+		end := w + 1
+		for end < heatWeeks && start.AddDate(0, 0, end*7).Month() == month {
+			end++
+		}
+		monthStart := time.Date(first.Year(), month, 1, 0, 0, 0, 0, loc)
+		truncated := monthStart.Before(startDate)
+		need := 2
+		if month >= 10 {
+			need = 3 // 「10 月」比「6 月」宽，多要一列
+		}
+		if !truncated && end-w >= need {
+			months[w] = fmt.Sprintf("%d 月", int(month))
+		}
+		w = end
+	}
+	return months
 }
 
 // fadeClassForColumn 返回某一列（0 = 最早）的渐变淡出类名；

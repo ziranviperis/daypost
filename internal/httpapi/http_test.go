@@ -431,7 +431,7 @@ func TestTeacherGroupBoardAndReportView(t *testing.T) {
 	teacherClient := h.client(t)
 	h.login(t, teacherClient, "teacher1")
 	_, home := h.get(t, teacherClient, "/")
-	for _, want := range []string{"组提交情况", "A 组", "stu1", "未提交"} {
+	for _, want := range []string{"日报提交情况", "A 组", "stu1", "未提交"} {
 		if !strings.Contains(home, want) {
 			t.Errorf("教师首页应包含 %q", want)
 		}
@@ -445,7 +445,7 @@ func TestTeacherGroupBoardAndReportView(t *testing.T) {
 	}
 
 	_, home = h.get(t, teacherClient, "/")
-	if !strings.Contains(home, "已提交") || !strings.Contains(home, "查看报告") {
+	if !strings.Contains(home, "已提交") || !strings.Contains(home, "查看") {
 		t.Error("学生提交后教师首页应显示已提交与查看入口")
 	}
 
@@ -619,5 +619,54 @@ func TestUploadImageAndFetchIt(t *testing.T) {
 	}
 	if len(body) == 0 {
 		t.Error("图片内容为空")
+	}
+}
+
+func TestGroupEditAndMembersPages(t *testing.T) {
+	h := newHarness(t)
+	groupID := h.createGroup(t, "A 组")
+
+	teacherClient := h.client(t)
+	h.login(t, teacherClient, "teacher1")
+
+	response, body := h.get(t, teacherClient, fmt.Sprintf("/groups/%d/edit", groupID))
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "编辑分组") {
+		t.Fatalf("教师应能打开组编辑页，实际 %d", response.StatusCode)
+	}
+
+	_, groupsBody := h.get(t, teacherClient, "/groups")
+	if !strings.Contains(groupsBody, "组管理") || !strings.Contains(groupsBody, fmt.Sprintf("/groups/%d/edit", groupID)) {
+		t.Error("组管理页应展示组详情与编辑入口")
+	}
+
+	response, _ = h.get(t, teacherClient, "/members")
+	if response.StatusCode != http.StatusForbidden {
+		t.Errorf("教师访问成员管理应 403，实际 %d", response.StatusCode)
+	}
+
+	adminClient := h.client(t)
+	hasher := auth.NewHasher()
+	adminHash, err := hasher.Hash(testPassword)
+	if err != nil {
+		t.Fatalf("计算管理员口令哈希失败: %v", err)
+	}
+	if _, err := h.store.CreateUser(context.Background(), store.CreateUserParams{
+		Username:     "admin",
+		DisplayName:  "admin",
+		PasswordHash: adminHash,
+		PasswordAlgo: auth.Algorithm,
+		RoleCode:     domain.RoleAdmin,
+	}); err != nil {
+		t.Fatalf("创建管理员失败: %v", err)
+	}
+	h.login(t, adminClient, "admin")
+	response, body = h.get(t, adminClient, "/members")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("管理员应能打开成员管理页，实际 %d", response.StatusCode)
+	}
+	for _, want := range []string{"成员管理", "stu1", "teacher1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("成员管理页应包含 %q", want)
+		}
 	}
 }

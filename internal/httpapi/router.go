@@ -58,7 +58,9 @@ func NewRouter(d Deps) http.Handler {
 
 	// 教师/管理员：组与报告查看
 	mux.HandleFunc("GET /groups", d.page(d.handleGroupsPage))
+	mux.HandleFunc("GET /groups/{id}/edit", d.page(d.handleGroupEditPage))
 	mux.HandleFunc("POST /groups", d.page(d.handleGroupCreate))
+	mux.HandleFunc("GET /members", d.page(d.handleMembersPage))
 	mux.HandleFunc("POST /groups/{id}/members", d.page(d.handleGroupAddMember))
 	mux.HandleFunc("POST /groups/{id}/members/{uid}/remove", d.page(d.handleGroupRemoveMember))
 	mux.HandleFunc("POST /groups/{id}/teachers", d.page(d.handleGroupAddTeacher))

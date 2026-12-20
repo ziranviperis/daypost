@@ -54,71 +54,111 @@
   </div>
 </section>
 {{else if .TeacherMode}}
-<div class="board-grid">
-  <aside class="card board-cal">
-    <div class="card-body">
-      <div class="cal-head">
-        <a class="cal-nav" href="{{.CalPrevURL}}" aria-label="上个月">‹</a>
-        <div class="cal-title">{{.CalMonthTitle}}</div>
-        <a class="cal-nav" href="{{.CalNextURL}}" aria-label="下个月">›</a>
-      </div>
-      <div class="cal-week">
-        <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
-      </div>
-      <div class="cal-grid">
-        {{range .CalCells}}
-          {{if .Empty}}<span class="cal-day cal-day--empty"></span>
-          {{else if .Future}}<span class="cal-day cal-day--future"><span class="cal-num">{{.Day}}</span></span>
-          {{else}}<a class="cal-day{{if .Selected}} is-selected{{end}}{{if .Today}} is-today{{end}}" href="{{.URL}}"><span class="cal-num">{{.Day}}</span>{{if .Dot}}<span class="cal-dot is-{{.Dot}}"></span>{{end}}</a>{{end}}
-        {{end}}
-      </div>
+<section class="card">
+  <header class="card-head">
+    <div class="card-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3 10h18"/></svg>
     </div>
-  </aside>
-
-  <section class="card board-main">
-    <header class="card-head">
-      <div class="card-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    <div>
+      <h1 class="card-title">日报提交情况</h1>
+      <p class="card-sub">查看学生日报提交与评审状态</p>
+    </div>
+    <details class="month-pick" id="month-pick">
+      <summary>
+        <svg class="month-pick-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3 10h18"/></svg>
+        {{.MonthPickLabel}}
+        <svg class="month-pick-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="month-menu">
+        {{range .MonthOptions}}<a class="month-option{{if .Active}} is-active{{end}}" href="{{.URL}}">{{.Label}}</a>{{end}}
       </div>
-      <div>
-        <h1 class="card-title">组提交情况</h1>
-        <p class="card-sub">{{.BoardDateLabel}}</p>
-      </div>
-    </header>
-    <div class="card-body">
-      {{range .Groups}}
-      <div class="group-board">
-        <div class="group-board-head">
-          <button class="group-toggle" type="button" data-group-toggle="{{.ID}}" aria-expanded="true" aria-controls="group-body-{{.ID}}">
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-            <span class="group-name">{{.Name}}</span>
-            <span class="group-count">{{.Submitted}} / {{.Total}} 已提交</span>
-          </button>
-          <button class="summary-btn" type="button" data-modal-summary data-group-name="{{.Name}}">汇总报告</button>
-        </div>
-        <div class="group-members" id="group-body-{{.ID}}">
-          {{if .Members}}
-          <ul class="member-list">
-            {{range .Members}}
-            <li class="member-row">
-              <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
-              <span class="member-name">{{.DisplayName}}</span>
-              <span class="member-username">{{.Username}}</span>
-              {{if .Submitted}}<a class="btn-ghost btn-sm" href="{{.ReportURL}}" data-modal-report data-report-title="{{.DisplayName}} 的报告" data-report-sub="{{.Username}} · {{$.BoardDateLabel}}">查看报告</a>{{else}}<span class="status-pill">未提交</span>{{end}}
-            </li>
-            {{end}}
-          </ul>
-          {{else}}
-          <p class="muted">组里还没有成员</p>
-          {{end}}
+    </details>
+  </header>
+  <div class="card-body">
+    <div class="stat-tiles">
+      {{range .TeacherStats}}
+      <div class="stat-tile">
+        <span class="stat-icon{{if .Kind}} stat-icon--{{.Kind}}{{end}}">
+          {{if eq .Icon "users"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>{{end}}
+          {{if eq .Icon "check"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg>{{end}}
+          {{if eq .Icon "alert"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>{{end}}
+          {{if eq .Icon "clock"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{end}}
+        </span>
+        <div class="stat-body">
+          <div class="stat-label">{{.Label}}</div>
+          <div class="stat-value">{{.Value}}{{if .Sub}}<span class="stat-sub">{{.Sub}}</span>{{end}}</div>
         </div>
       </div>
-      {{else}}
-      <p class="muted">还没有分配给你的组{{if .CanCreateGroup}}，去「组管理」创建{{end}}。</p>
       {{end}}
     </div>
-  </section>
-</div>
+
+    <div class="hm-block">
+      <div class="hm-meta">
+        <span class="hm-sub">近半年提交情况</span>
+        <span class="hm-legend">
+          <span>0%</span><span class="hm-cell lv0"></span>
+          <span>50%</span><span class="hm-cell lv3"></span>
+          <span>100%</span><span class="hm-cell lv5"></span>
+        </span>
+      </div>
+      <div class="hm-scroll">
+        <div class="hm-months">{{range .HeatMonths}}<span>{{.}}</span>{{end}}</div>
+        <div class="hm-body">
+          <div class="hm-weekdays">
+            <span></span><span>周一</span><span></span><span>周三</span><span></span><span>周五</span><span></span>
+          </div>
+          <div class="hm-grid">
+            {{range .HeatCells}}
+              {{if .Empty}}<span class="hm-cell hm-cell--empty"></span>{{else}}<a class="hm-cell lv{{.Level}}{{if .Fade}} {{.Fade}}{{end}}{{if .Selected}} is-selected{{end}}" href="{{.URL}}" data-date="{{.Date}}" data-status="{{.Status}}"></a>{{end}}
+            {{end}}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="detail-head">
+      <div class="detail-title">学生提交明细</div>
+      <div class="detail-filters">
+        <select class="input select-input" id="group-filter" aria-label="按组筛选">
+          {{range .ClassOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+        </select>
+        <input class="input" id="student-search" type="search" placeholder="搜索学生...">
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="detail-table" data-filterable>
+        <thead>
+          <tr>
+            <th>学生</th><th>组别</th><th>提交状态</th><th>提交时间</th><th>评审状态</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .DetailRows}}
+          <tr data-group-id="{{.GroupID}}" data-search="{{.DisplayName}} {{.Username}}">
+            <td>
+              <span class="user-cell">
+                <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+                <span class="user-cell-text">
+                  <span class="user-cell-name">{{.DisplayName}}</span>
+                  <span class="user-cell-id">{{.Username}}</span>
+                </span>
+              </span>
+            </td>
+            <td><span class="group-tag">{{.GroupName}}</span></td>
+            <td>{{if .Submitted}}<span class="pill pill--ok">已提交</span>{{else}}<span class="pill pill--warn">未提交</span>{{end}}</td>
+            <td class="cell-time">{{.SubmitTime}}</td>
+            <td>{{if .Submitted}}<span class="pill pill--info">待评审</span>{{else}}<span class="cell-empty">—</span>{{end}}</td>
+            <td>{{if .Submitted}}<a class="link-strong" href="{{.ReportURL}}" data-modal-report data-report-title="{{.DisplayName}} 的报告" data-report-sub="{{.Username}} · {{$.BoardDateLabel}}">查看</a>{{else}}<span class="cell-empty">—</span>{{end}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="6"><p class="muted">还没有学生</p></td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <div class="detail-foot">共 {{.StudentTotal}} 名学生，其中 {{.SubmittedTotal}} 人已提交</div>
+  </div>
+</section>
 
 <div class="modal-backdrop" id="modal-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">

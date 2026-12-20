@@ -11,13 +11,14 @@ import (
 
 // baseData 是每个页面模板都有的公共字段。
 type baseData struct {
-	Title           string
-	User            *domain.User
-	Avatar          template.HTML
-	Active          string
-	Debug           bool
-	WrapClass       string
-	CanManageGroups bool
+	Title            string
+	User             *domain.User
+	Avatar           template.HTML
+	Active           string
+	Debug            bool
+	WrapClass        string
+	CanManageGroups  bool
+	CanManageMembers bool
 }
 
 func (d Deps) base(user *domain.User, title, active string) baseData {
@@ -26,6 +27,7 @@ func (d Deps) base(user *domain.User, title, active string) baseData {
 		b.User = user
 		b.Avatar = webui.AvatarSVG(user.Username)
 		b.CanManageGroups = user.HasPermission(domain.PermReportViewGroup)
+		b.CanManageMembers = user.HasPermission(domain.PermAdminUsers)
 	}
 	return b
 }

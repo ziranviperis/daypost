@@ -9,49 +9,78 @@ import (
 
 	"daypost/internal/domain"
 	"daypost/internal/report"
+	"daypost/internal/store"
 	"daypost/internal/webui"
 )
 
-// teacherDayCell 是教师首页左侧日历里的一天。
-type teacherDayCell struct {
-	Day      int
-	URL      string
-	Dot      string // "" 没人提交 | "all" 全员提交（绿）| "partial" 有学生未交（黄）
-	Selected bool
-	Today    bool
-	Future   bool
-	Empty    bool
+// statTile 是教师首页/成员管理顶部的统计卡片。
+type statTile struct {
+	Icon  string // users | check | alert | clock
+	Label string
+	Value string
+	Sub   string
+	Kind  string // "" | "ok" | "warn"
 }
 
-// memberRow 是组里的一个成员（组管理页与教师首页共用）。
+// classOption 是「学生提交明细」里组别筛选的选项。
+type classOption struct {
+	ID   int64
+	Name string
+}
+
+// monthOption 是页面右上角月份选择里的一个月。
+type monthOption struct {
+	Label  string
+	URL    string
+	Active bool
+}
+
+// studentRow 是「学生提交明细」里的一行。
+type studentRow struct {
+	UserID      int64
+	Username    string
+	DisplayName string
+	Avatar      template.HTML
+	GroupID     int64
+	GroupName   string
+	Submitted   bool
+	SubmitTime  string
+	ReviewState string
+	ReportURL   string
+}
+
+// memberRow 是组里的一个成员（组管理页与组编辑页共用）。
 type memberRow struct {
 	UserID      int64
 	Username    string
 	DisplayName string
 	Avatar      template.HTML
-	Submitted   bool
-	ReportURL   string
 }
 
-// groupBoard 是教师首页里一个组的提交情况。
-type groupBoard struct {
-	ID        int64
-	Name      string
-	Members   []memberRow
-	Submitted int
-	Total     int
-}
-
-func parseMonth(s string) (int, time.Month, bool) {
-	t, err := time.Parse("2006-01", s)
-	if err != nil {
-		return 0, 0, false
+// heatLevelForRatio 把「提交人数 / 总人数」映射到热力等级：
+// 0 人提交没有颜色，全员提交用最深一档。
+func heatLevelForRatio(submitted, total int) int {
+	if total <= 0 || submitted <= 0 {
+		return heatLevelNone
 	}
-	return t.Year(), t.Month(), true
+	if submitted >= total {
+		return heatLevelScoreTop
+	}
+	ratio := float64(submitted) / float64(total)
+	switch {
+	case ratio >= 0.75:
+		return heatLevelScoreHigh
+	case ratio >= 0.5:
+		return heatLevelScoreMid
+	case ratio >= 0.25:
+		return heatLevelScoreBase
+	default:
+		return 1
+	}
 }
 
-// fillTeacherBoard 组装教师/管理员首页：按组看某一天谁交了、谁没交。
-// 选中日期默认今天，可以通过 ?d= 切换（不能超过今天）。
+// fillTeacherBoard 组装教师/管理员首页「日报提交情况」：
+// 统计卡片 + 提交热力图（按提交比例分档）+ 学生提交明细（可按组筛选）。
 func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.User, todayTime time.Time) error {
 	data.TeacherMode = true
 	data.WrapClass = " wrap--board"
@@ -63,112 +92,153 @@ func (d Deps) fillTeacherBoard(r *http.Request, data *homeData, user *domain.Use
 		date = today
 	}
 	dt, _ := time.ParseInLocation(domain.DateLayout, date, loc)
-
 	data.BoardDate = date
 	data.BoardDateLabel = fmt.Sprintf("%d 年 %d 月 %d 日 · %s", dt.Year(), int(dt.Month()), dt.Day(), weekdayNames[dt.Weekday()])
-	data.BoardPrevURL = "/?d=" + dt.AddDate(0, 0, -1).Format(domain.DateLayout)
-	if next := dt.AddDate(0, 0, 1); next.Format(domain.DateLayout) <= today {
-		data.BoardNextURL = "/?d=" + next.Format(domain.DateLayout)
-	}
-	data.BoardTodayURL = "/?d=" + today
 	data.CanCreateGroup = user.HasPermission(domain.PermAdminUsers)
 
 	groups, err := d.Store.GroupsForUser(r.Context(), user)
 	if err != nil {
 		return err
 	}
-	allMembers := map[int64]bool{}
+
+	type studentInfo struct {
+		user  domain.User
+		group store.Group
+	}
+	seen := map[int64]bool{}
+	var students []studentInfo
+	data.ClassOptions = append(data.ClassOptions, classOption{ID: 0, Name: "全部组别"})
 	for _, g := range groups {
+		data.ClassOptions = append(data.ClassOptions, classOption{ID: g.ID, Name: g.Name})
 		members, err := d.Store.GroupMembers(r.Context(), g.ID)
 		if err != nil {
 			return err
 		}
-		ids := make([]int64, 0, len(members))
 		for _, m := range members {
-			ids = append(ids, m.ID)
-			allMembers[m.ID] = true
-		}
-		submitted, err := d.Store.SubmittedUserIDs(r.Context(), date, ids)
-		if err != nil {
-			return err
-		}
-		board := groupBoard{ID: g.ID, Name: g.Name, Total: len(members)}
-		for _, m := range members {
-			row := memberRow{
-				UserID:      m.ID,
-				Username:    m.Username,
-				DisplayName: m.DisplayName,
-				Avatar:      webui.AvatarSVG(m.Username),
-				Submitted:   submitted[m.ID],
+			if seen[m.ID] {
+				continue
 			}
-			if row.Submitted {
-				board.Submitted++
-				row.ReportURL = fmt.Sprintf("/reports/%d/%s", m.ID, date)
-			}
-			board.Members = append(board.Members, row)
+			seen[m.ID] = true
+			students = append(students, studentInfo{user: m, group: g})
 		}
-		data.Groups = append(data.Groups, board)
 	}
 
-	// 左侧日历：显示哪个看 ?m=，默认显示选中日期所在月
-	year, month := dt.Year(), dt.Month()
-	if mParam := r.URL.Query().Get("m"); mParam != "" {
-		if y, m, ok := parseMonth(mParam); ok {
-			year, month = y, m
-		}
+	ids := make([]int64, 0, len(students))
+	for _, s := range students {
+		ids = append(ids, s.user.ID)
 	}
-	first := time.Date(year, month, 1, 0, 0, 0, 0, loc)
-	last := first.AddDate(0, 1, -1)
-
-	allIDs := make([]int64, 0, len(allMembers))
-	for id := range allMembers {
-		allIDs = append(allIDs, id)
-	}
-	counts, err := d.Store.SubmittedCountsByDate(r.Context(),
-		first.Format(domain.DateLayout), last.Format(domain.DateLayout), allIDs)
+	submittedSet, err := d.Store.SubmittedUserIDs(r.Context(), date, ids)
 	if err != nil {
 		return err
 	}
-	total := len(allIDs)
 
-	monthParam := fmt.Sprintf("%04d-%02d", year, int(month))
-	cells := make([]teacherDayCell, 0, 42)
-	lead := (int(first.Weekday()) + 6) % 7 // 周一为一周第一天
-	for i := 0; i < lead; i++ {
-		cells = append(cells, teacherDayCell{Empty: true})
-	}
-	for day := 1; day <= last.Day(); day++ {
-		cur := time.Date(year, month, day, 0, 0, 0, 0, loc)
-		ds := cur.Format(domain.DateLayout)
-		future := ds > today
-		cell := teacherDayCell{
-			Day:      day,
-			Selected: ds == date,
-			Today:    ds == today,
-			Future:   future,
+	data.StudentTotal = len(students)
+	submittedCount := 0
+	for _, s := range students {
+		if submittedSet[s.user.ID] {
+			submittedCount++
 		}
-		if !future {
-			cell.URL = "/?m=" + monthParam + "&d=" + ds
-			if total > 0 {
-				switch submitted := counts[ds]; {
-				case submitted <= 0:
-					// 没人提交：不显示圆点
-				case submitted >= total:
-					cell.Dot = "all"
-				default:
-					cell.Dot = "partial"
-				}
+	}
+	data.SubmittedTotal = submittedCount
+
+	for _, s := range students {
+		row := studentRow{
+			UserID:      s.user.ID,
+			Username:    s.user.Username,
+			DisplayName: s.user.DisplayName,
+			Avatar:      webui.AvatarSVG(s.user.Username),
+			GroupID:     s.group.ID,
+			GroupName:   s.group.Name,
+			Submitted:   submittedSet[s.user.ID],
+			SubmitTime:  "—",
+			ReviewState: "—",
+		}
+		if row.Submitted {
+			row.ReviewState = "待评审"
+			row.ReportURL = fmt.Sprintf("/reports/%d/%s", s.user.ID, date)
+			if rep, err := d.Store.ReportByUserDate(r.Context(), s.user.ID, date); err == nil && rep != nil {
+				row.SubmitTime = rep.SubmittedAt.In(loc).Format("01-02 15:04")
 			}
 		}
-		cells = append(cells, cell)
+		data.DetailRows = append(data.DetailRows, row)
 	}
-	for len(cells)%7 != 0 {
-		cells = append(cells, teacherDayCell{Empty: true})
+
+	percent := func(n int) string {
+		if data.StudentTotal == 0 {
+			return "0%"
+		}
+		return fmt.Sprintf("%.1f%%", float64(n)/float64(data.StudentTotal)*100)
 	}
-	data.CalMonthTitle = fmt.Sprintf("%d 年 %d 月", year, int(month))
-	data.CalPrevURL = "/?m=" + first.AddDate(0, -1, 0).Format("2006-01") + "&d=" + date
-	data.CalNextURL = "/?m=" + first.AddDate(0, 1, 0).Format("2006-01") + "&d=" + date
-	data.CalCells = cells
+	unsubmitted := data.StudentTotal - submittedCount
+	data.TeacherStats = []statTile{
+		{Icon: "users", Label: "学生总数", Value: strconv.Itoa(data.StudentTotal)},
+		{Icon: "check", Label: "已提交", Value: strconv.Itoa(submittedCount), Sub: percent(submittedCount), Kind: "ok"},
+		{Icon: "alert", Label: "未提交", Value: strconv.Itoa(unsubmitted), Sub: percent(unsubmitted), Kind: "warn"},
+		{Icon: "clock", Label: "待评审", Value: strconv.Itoa(submittedCount)},
+	}
+
+	// 提交热力图：近 heatWeeks 周，颜色按「当天提交人数 / 学生总数」的比例
+	weekday := int(todayTime.Weekday()) // 周日 = 0
+	weekStart := todayTime.AddDate(0, 0, -weekday)
+	start := weekStart.AddDate(0, 0, -7*(heatWeeks-1))
+
+	counts, err := d.Store.SubmittedCountsByDate(r.Context(), start.Format(domain.DateLayout), today, ids)
+	if err != nil {
+		return err
+	}
+
+	cells := make([]heatCell, 0, heatWeeks*7)
+	for w := 0; w < heatWeeks; w++ {
+		fade := fadeClassForColumn(w)
+		for wd := 0; wd < 7; wd++ {
+			day := start.AddDate(0, 0, w*7+wd)
+			ds := day.Format(domain.DateLayout)
+			if ds > today {
+				cells = append(cells, heatCell{Empty: true})
+				continue
+			}
+			cell := heatCell{
+				Date:     ds,
+				URL:      "/?d=" + ds,
+				Level:    heatLevelNone,
+				Status:   "未提交",
+				Fade:     fade,
+				Selected: ds == date,
+			}
+			if data.StudentTotal > 0 {
+				if n := counts[ds]; n > 0 {
+					cell.Level = heatLevelForRatio(n, data.StudentTotal)
+					cell.Status = fmt.Sprintf("已提交 %d / %d", n, data.StudentTotal)
+				}
+			}
+			cells = append(cells, cell)
+		}
+	}
+	data.HeatWeeks = heatWeeks
+	data.HeatCells = cells
+	data.HeatMonths = buildMonthLabels(start, loc)
+
+	// 右上角月份选择：列出热力图覆盖到的月份（新的在前），选择一个月份跳到该月最后一天
+	data.MonthPickLabel = fmt.Sprintf("%d 年 %d 月", dt.Year(), int(dt.Month()))
+	var opts []monthOption
+	cur := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, loc)
+	lastMonth := time.Date(todayTime.Year(), todayTime.Month(), 1, 0, 0, 0, 0, loc)
+	for !cur.After(lastMonth) {
+		target := cur.AddDate(0, 1, -1)
+		if target.After(todayTime) {
+			target = todayTime
+		}
+		opts = append(opts, monthOption{
+			Label:  fmt.Sprintf("%d 年 %d 月", cur.Year(), int(cur.Month())),
+			URL:    "/?d=" + target.Format(domain.DateLayout),
+			Active: cur.Year() == dt.Year() && cur.Month() == dt.Month(),
+		})
+		cur = cur.AddDate(0, 1, 0)
+	}
+	for i, j := 0, len(opts)-1; i < j; i, j = i+1, j-1 {
+		opts[i], opts[j] = opts[j], opts[i]
+	}
+	data.MonthOptions = opts
 	return nil
 }
 
