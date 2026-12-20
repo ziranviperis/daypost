@@ -540,7 +540,25 @@ a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px;transfo
 .group-side-add{border:1px dashed var(--line-2);border-radius:8px;padding:10px 12px;color:var(--muted);font-size:13px;text-align:center;background:none}
 .group-side-add:hover{color:var(--accent);border-color:var(--accent)}
 .wrap--groups{max-width:1040px}
+.wrap--members{max-width:1040px}
 .groups-cards{display:grid;grid-template-columns:240px minmax(0,1fr);gap:20px;align-items:start}
+.members-cards{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;align-items:start}
+.members-side-card .card-body,.members-main-card .card-body{padding:18px 22px 22px}
+.members-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:0}
+.members-stats .stat-tile{padding:10px 12px;gap:8px}
+.members-stats .stat-icon{width:28px;height:28px}
+.members-stats .stat-icon svg{width:14px;height:14px}
+.members-stats .stat-value{font-size:19px}
+.member-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
+.member-actions .btn-primary,.member-actions .btn-ghost{height:36px;padding:0 10px;font-size:13px}
+.member-search-box{margin-left:auto}
+.member-search-box .input{width:220px;height:34px;min-height:34px;padding:5px 10px;font-size:13px}
+.multi-group-box{max-height:170px;overflow:auto;border:1px solid var(--line-2);border-radius:8px;background:var(--surface);padding:4px}
+.auth-row--inline{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}
+.auth-row--inline > label,.auth-row--inline > .auth-row-label{font-size:13px;font-weight:600;color:var(--ink);flex-shrink:0;white-space:nowrap}
+.auth-row--inline .select-input{width:130px}
+.auth-row--inline .btn-ghost{height:32px;padding:0 12px;font-size:12.5px}
+.modal .auth-row--inline .select-input{width:130px}
 .card-head--compact{padding:20px 22px 18px;gap:12px}
 .card-head--compact .card-icon{width:36px;height:36px;border-radius:9px}
 .card-head--compact .card-icon svg{width:18px;height:18px}
@@ -598,6 +616,7 @@ a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px;transfo
   .board-overview{grid-template-columns:minmax(0,1fr)}
   .groups-layout{grid-template-columns:1fr}
   .groups-cards{grid-template-columns:1fr}
+  .members-cards{grid-template-columns:1fr}
   .detail-head{align-items:stretch;flex-direction:column}
 }
 
@@ -617,17 +636,19 @@ a.hm-cell:hover{outline:2px solid rgba(37,99,235,.45);outline-offset:1px;transfo
   .row > label{padding-top:0}
   .card-foot{flex-wrap:wrap}
   .card-foot .btn-primary{flex:1}
+  .member-search-box{width:100%;margin-left:0}
+  .member-search-box .input{width:100%}
   .hm-status{flex-direction:column;align-items:stretch}
   .hm-status .status-btn{width:100%}
   .debug-form{display:none}
 }
 /* 弹窗/滚动区域统一使用细滚动条 */
-.modal,.picker-scroll,.member-list--scroll,.groups-main-card .member-list,.import-errors{
+.modal,.picker-scroll,.member-list--scroll,.groups-main-card .member-list,.import-errors,.multi-group-box{
   scrollbar-width:thin;scrollbar-color:#d7dde5 transparent;
 }
-.modal::-webkit-scrollbar,.picker-scroll::-webkit-scrollbar,.member-list--scroll::-webkit-scrollbar,.groups-main-card .member-list::-webkit-scrollbar,.import-errors::-webkit-scrollbar{width:8px;height:8px}
-.modal::-webkit-scrollbar-track,.picker-scroll::-webkit-scrollbar-track,.member-list--scroll::-webkit-scrollbar-track,.groups-main-card .member-list::-webkit-scrollbar-track,.import-errors::-webkit-scrollbar-track{background:transparent}
-.modal::-webkit-scrollbar-thumb,.picker-scroll::-webkit-scrollbar-thumb,.member-list--scroll::-webkit-scrollbar-thumb,.groups-main-card .member-list::-webkit-scrollbar-thumb,.import-errors::-webkit-scrollbar-thumb{background:#d7dde5;border-radius:4px;border:2px solid var(--surface)}
+.modal::-webkit-scrollbar,.picker-scroll::-webkit-scrollbar,.member-list--scroll::-webkit-scrollbar,.groups-main-card .member-list::-webkit-scrollbar,.import-errors::-webkit-scrollbar,.multi-group-box::-webkit-scrollbar{width:8px;height:8px}
+.modal::-webkit-scrollbar-track,.picker-scroll::-webkit-scrollbar-track,.member-list--scroll::-webkit-scrollbar-track,.groups-main-card .member-list::-webkit-scrollbar-track,.import-errors::-webkit-scrollbar-track,.multi-group-box::-webkit-scrollbar-track{background:transparent}
+.modal::-webkit-scrollbar-thumb,.picker-scroll::-webkit-scrollbar-thumb,.member-list--scroll::-webkit-scrollbar-thumb,.groups-main-card .member-list::-webkit-scrollbar-thumb,.import-errors::-webkit-scrollbar-thumb,.multi-group-box::-webkit-scrollbar-thumb{background:#d7dde5;border-radius:4px;border:2px solid var(--surface)}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{

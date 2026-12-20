@@ -70,6 +70,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("POST /members/import", d.page(d.handleMemberImport))
 	mux.HandleFunc("GET /members/import/template", d.page(d.handleImportTemplate))
 	mux.HandleFunc("POST /members/{id}", d.page(d.handleMemberUpdate))
+	mux.HandleFunc("POST /members/{id}/reset-password", d.page(d.handleMemberResetPassword))
 	mux.HandleFunc("POST /members/{id}/delete", d.page(d.handleMemberDelete))
 	mux.HandleFunc("POST /groups/{id}/members", d.page(d.handleGroupAddMember))
 	mux.HandleFunc("POST /groups/{id}/members/{uid}/remove", d.page(d.handleGroupRemoveMember))

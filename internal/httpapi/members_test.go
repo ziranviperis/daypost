@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -98,14 +99,13 @@ func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
 		t.Fatalf("新用户应能登录，实际 %d", response.StatusCode)
 	}
 
-	// 编辑资料、授予管理员身份、重置密码
+	// 编辑资料、授予管理员身份（不在这里修改密码）
 	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d", alice.ID), url.Values{
 		"display_name": {"李四"},
 		"role":         {domain.RoleStudent},
 		"group":        {fmt.Sprint(groupID)},
 		"status":       {domain.UserActive},
 		"is_admin":     {"1"},
-		"password":     {"alice-pass-2"},
 	})
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("更新用户应成功，实际 %d", response.StatusCode)
@@ -117,10 +117,10 @@ func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
 	if updated.DisplayName != "李四" || !updated.HasRole(domain.RoleStudent) || !updated.HasRole(domain.RoleAdmin) {
 		t.Errorf("更新后用户资料/身份不正确: %+v", updated)
 	}
-	// 重置密码后旧会话失效
+	// 仅编辑资料不应使已有登录态失效
 	response, _ = h.get(t, aliceClient, "/")
-	if response.StatusCode != http.StatusSeeOther {
-		t.Errorf("重置密码后旧会话应失效，实际 %d", response.StatusCode)
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("仅编辑资料不应使旧会话失效，实际 %d", response.StatusCode)
 	}
 
 	// 禁用账号
@@ -137,7 +137,7 @@ func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
 	disabledClient := h.client(t)
 	response, _ = h.postForm(t, disabledClient, "/login", url.Values{
 		"username": {"alice"},
-		"password": {"alice-pass-2"},
+		"password": {"alice-pass-1"},
 	})
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Errorf("禁用用户不应能登录，实际 %d", response.StatusCode)
@@ -165,6 +165,101 @@ func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
 	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d/delete", adminUser.ID), url.Values{})
 	if response.StatusCode == http.StatusSeeOther {
 		t.Error("超级管理员不应能被删除")
+	}
+}
+
+func TestTeacherCanBeCreatedWithMultipleGroups(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	ctx := context.Background()
+	groupA := h.createGroup(t, "A 组")
+	groupB := h.createGroup(t, "B 组")
+
+	response, _ := h.postForm(t, admin, "/members", url.Values{
+		"username":     {"multi_teacher"},
+		"display_name": {"多组教师"},
+		"password":     {"multi-pass-1"},
+		"role":         {domain.RoleTeacher},
+		"groups":       {fmt.Sprint(groupA), fmt.Sprint(groupB)},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("创建多组教师应成功，实际 %d", response.StatusCode)
+	}
+	teacher, err := h.store.FindUserByUsername(ctx, "multi_teacher")
+	if err != nil || teacher == nil {
+		t.Fatalf("读取教师失败: %v", err)
+	}
+	groups, err := h.store.GroupsForUser(ctx, teacher)
+	if err != nil {
+		t.Fatalf("读取教师组失败: %v", err)
+	}
+	if len(groups) != 2 {
+		t.Fatalf("教师应管理 2 个组，实际 %+v", groups)
+	}
+	seen := map[int64]bool{}
+	for _, g := range groups {
+		seen[g.ID] = true
+	}
+	if !seen[groupA] || !seen[groupB] {
+		t.Errorf("教师组范围不正确: %+v", groups)
+	}
+
+	// 编辑教师资料时提交不带 groups 的更新，已有多个组范围应保留
+	response, _ = h.postForm(t, admin, fmt.Sprintf("/members/%d", teacher.ID), url.Values{
+		"display_name": {"多组教师改"},
+		"role":         {domain.RoleTeacher},
+		"status":       {domain.UserActive},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("编辑教师应成功，实际 %d", response.StatusCode)
+	}
+	updated, _ := h.store.UserByID(ctx, teacher.ID)
+	groups, _ = h.store.GroupsForUser(ctx, updated)
+	if len(groups) != 2 {
+		t.Errorf("编辑教师后不应丢失已有的多个组，实际 %+v", groups)
+	}
+}
+
+func TestMemberResetPassword(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	studentID := createTestUser(t, h, "reset_stu", "重置测试", domain.RoleStudent, nil)
+
+	studentClient := h.client(t)
+	h.login(t, studentClient, "reset_stu")
+
+	response, body := h.postForm(t, admin, fmt.Sprintf("/members/%d/reset-password", studentID), url.Values{})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("重置密码应返回 200，实际 %d", response.StatusCode)
+	}
+	match := regexp.MustCompile(`新密码为：([A-Za-z0-9]+)`).FindStringSubmatch(body)
+	if len(match) < 2 {
+		t.Fatalf("重置结果页应显示新密码，实际页面: %s", body)
+	}
+	newPassword := match[1]
+
+	// 旧会话应失效
+	response, _ = h.get(t, studentClient, "/")
+	if response.StatusCode != http.StatusSeeOther {
+		t.Errorf("重置密码后旧会话应失效，实际 %d", response.StatusCode)
+	}
+	// 旧密码不能再登录
+	oldClient := h.client(t)
+	response, _ = h.postForm(t, oldClient, "/login", url.Values{
+		"username": {"reset_stu"},
+		"password": {testPassword},
+	})
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("旧密码应失效，实际 %d", response.StatusCode)
+	}
+	// 新随机密码可以登录
+	newClient := h.client(t)
+	response, _ = h.postForm(t, newClient, "/login", url.Values{
+		"username": {"reset_stu"},
+		"password": {newPassword},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Errorf("新随机密码应能登录，实际 %d", response.StatusCode)
 	}
 }
 

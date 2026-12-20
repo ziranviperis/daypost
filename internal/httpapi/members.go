@@ -2,8 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"fmt"
 	"html/template"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -130,7 +133,9 @@ func (d Deps) buildMembersPageData(r *http.Request, user *domain.User) (membersP
 	}
 
 	groupName := make(map[int64]string, len(groups))
-	data := membersPageData{baseData: d.base(r, user, "成员管理", "")}
+	base := d.base(r, user, "成员管理", "")
+	base.WrapClass = " wrap--members"
+	data := membersPageData{baseData: base}
 	for _, g := range groups {
 		groupName[g.ID] = g.Name
 		data.GroupOptions = append(data.GroupOptions, classOption{ID: g.ID, Name: g.Name})
@@ -259,6 +264,10 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 	if !d.requireMemberAdmin(w, r, user) {
 		return
 	}
+	if err := r.ParseForm(); err != nil {
+		d.renderMembers(w, r, user, http.StatusBadRequest, "", "请求内容格式不正确", nil)
+		return
+	}
 	username := strings.TrimSpace(r.PostFormValue("username"))
 	displayName := strings.TrimSpace(r.PostFormValue("display_name"))
 	password := r.PostFormValue("password")
@@ -288,11 +297,33 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 		fail("基础身份只能是学生或教师")
 		return
 	}
-	if role == domain.RoleTeacher && groupID <= 0 {
-		fail("教师需要选择所属组")
-		return
-	}
-	if groupID > 0 {
+	var teacherGroupIDs []int64
+	if role == domain.RoleTeacher {
+		seen := map[int64]bool{}
+		for _, raw := range r.PostForm["groups"] {
+			gid := parseID(raw)
+			if gid > 0 && !seen[gid] {
+				seen[gid] = true
+				teacherGroupIDs = append(teacherGroupIDs, gid)
+			}
+		}
+		if len(teacherGroupIDs) == 0 {
+			fail("教师需要选择至少一个所属组")
+			return
+		}
+		for _, gid := range teacherGroupIDs {
+			ok, err := d.groupExists(r.Context(), gid)
+			if err != nil {
+				d.Logger.Error("读取组失败", "error", err)
+				d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+				return
+			}
+			if !ok {
+				fail("所选组不存在")
+				return
+			}
+		}
+	} else if groupID > 0 {
 		ok, err := d.groupExists(r.Context(), groupID)
 		if err != nil {
 			d.Logger.Error("读取组失败", "error", err)
@@ -333,7 +364,7 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 			params.OrgUnitID = &groupID
 		}
 	} else {
-		params.RoleGroupID = &groupID
+		params.RoleGroupIDs = teacherGroupIDs
 		params.OrgUnitID = nil
 	}
 	if isAdmin {
@@ -351,6 +382,10 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 // handleMemberUpdate 处理编辑用户。
 func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *domain.User) {
 	if !d.requireMemberAdmin(w, r, user) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		d.renderMembers(w, r, user, http.StatusBadRequest, "", "请求内容格式不正确", nil)
 		return
 	}
 	id := parseID(r.PathValue("id"))
@@ -380,7 +415,6 @@ func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *d
 	role := strings.TrimSpace(r.PostFormValue("role"))
 	groupID := parseID(r.PostFormValue("group"))
 	status := strings.TrimSpace(r.PostFormValue("status"))
-	password := r.PostFormValue("password")
 	isAdmin := r.PostFormValue("is_admin") == "1"
 
 	if displayName == "" {
@@ -402,11 +436,20 @@ func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *d
 		fail("不能禁用当前登录账号")
 		return
 	}
-	if password != "" && target.ID == user.ID {
-		fail("请到「设置」中修改自己的密码")
-		return
+
+	currentBase := memberBaseRole(target)
+	hasBothBase := target.HasRole(domain.RoleStudent) && target.HasRole(domain.RoleTeacher)
+	roleChanged := role != currentBase || hasBothBase
+
+	var existingTeacherGroups []int64
+	for _, ra := range target.Roles {
+		if ra.Code == domain.RoleTeacher && ra.GroupID != nil {
+			existingTeacherGroups = append(existingTeacherGroups, *ra.GroupID)
+		}
 	}
-	if groupID > 0 {
+
+	var studentGroupID *int64
+	if role == domain.RoleStudent && groupID > 0 {
 		ok, err := d.groupExists(r.Context(), groupID)
 		if err != nil {
 			d.Logger.Error("读取组失败", "error", err)
@@ -417,21 +460,56 @@ func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *d
 			fail("所选组不存在")
 			return
 		}
+		studentGroupID = &groupID
 	}
 
-	currentBase := memberBaseRole(target)
-	hasBothBase := target.HasRole(domain.RoleStudent) && target.HasRole(domain.RoleTeacher)
-	roleChanged := role != currentBase || hasBothBase
-	if roleChanged {
-		var roleGroup *int64
-		if role == domain.RoleTeacher {
-			if groupID <= 0 {
-				fail("教师需要选择所属组")
+	var selectedTeacherGroups []int64
+	if role == domain.RoleTeacher && roleChanged {
+		seen := map[int64]bool{}
+		for _, raw := range r.PostForm["groups"] {
+			gid := parseID(raw)
+			if gid > 0 && !seen[gid] {
+				seen[gid] = true
+				selectedTeacherGroups = append(selectedTeacherGroups, gid)
+			}
+		}
+		if len(selectedTeacherGroups) == 0 {
+			selectedTeacherGroups = existingTeacherGroups
+		}
+		if len(selectedTeacherGroups) == 0 {
+			fail("教师需要选择至少一个所属组")
+			return
+		}
+		for _, gid := range selectedTeacherGroups {
+			ok, err := d.groupExists(r.Context(), gid)
+			if err != nil {
+				d.Logger.Error("读取组失败", "error", err)
+				d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 				return
 			}
-			roleGroup = &groupID
+			if !ok {
+				fail("所选组不存在")
+				return
+			}
 		}
-		if err := d.Store.SetBaseRole(r.Context(), target.ID, role, roleGroup); err != nil {
+	}
+
+	if roleChanged {
+		if role == domain.RoleTeacher {
+			first := selectedTeacherGroups[0]
+			if err := d.Store.SetBaseRole(r.Context(), target.ID, role, &first); err != nil {
+				d.Logger.Error("更新基础身份失败", "user_id", target.ID, "error", err)
+				d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+				return
+			}
+			for _, gid := range selectedTeacherGroups[1:] {
+				if err := d.Store.AddGroupTeacher(r.Context(), gid, target.ID); err != nil {
+					d.Logger.Error("授予多组教师身份失败", "user_id", target.ID, "group_id", gid, "error", err)
+					d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+					return
+				}
+			}
+		} else if err := d.Store.SetBaseRole(r.Context(), target.ID, role, nil); err != nil {
 			d.Logger.Error("更新基础身份失败", "user_id", target.ID, "error", err)
 			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 			return
@@ -440,9 +518,7 @@ func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *d
 
 	var orgUnitID *int64
 	if role == domain.RoleStudent {
-		if groupID > 0 {
-			orgUnitID = &groupID
-		}
+		orgUnitID = studentGroupID
 	}
 	if err := d.Store.UpdateUserProfile(r.Context(), target.ID, displayName, orgUnitID); err != nil {
 		d.Logger.Error("更新用户资料失败", "user_id", target.ID, "error", err)
@@ -471,25 +547,76 @@ func (d Deps) handleMemberUpdate(w http.ResponseWriter, r *http.Request, user *d
 		}
 	}
 
-	if password != "" {
-		hash, err := d.Passwords.Hash(password)
-		if err != nil {
-			d.Logger.Error("生成口令哈希失败", "error", err)
-			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
-			return
-		}
-		if err := d.Store.UpdatePassword(r.Context(), target.ID, hash, auth.Algorithm); err != nil {
-			d.Logger.Error("更新口令失败", "user_id", target.ID, "error", err)
-			d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
-			return
-		}
-		if err := d.Store.DeleteSessionsForUser(r.Context(), target.ID); err != nil {
-			d.Logger.Warn("清理会话失败", "user_id", target.ID, "error", err)
-		}
-	}
-
 	d.audit(r, user.ID, "admin.user.update", "user", target.Username)
 	http.Redirect(w, r, "/members?ok=updated", http.StatusSeeOther)
+}
+
+const resetPasswordAlphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+func generateRandomPassword() (string, error) {
+	const length = 16
+	buf := make([]byte, length)
+	for i := range buf {
+		index, err := rand.Int(rand.Reader, big.NewInt(int64(len(resetPasswordAlphabet))))
+		if err != nil {
+			return "", err
+		}
+		buf[i] = resetPasswordAlphabet[index.Int64()]
+	}
+	return string(buf), nil
+}
+
+// handleMemberResetPassword 将指定用户的密码重置为随机密码，并只在本次页面显示一次。
+func (d Deps) handleMemberResetPassword(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !d.requireMemberAdmin(w, r, user) {
+		return
+	}
+	id := parseID(r.PathValue("id"))
+	if id == 0 {
+		d.renderErrorPage(w, http.StatusNotFound, "用户不存在")
+		return
+	}
+	target, err := d.Store.UserByID(r.Context(), id)
+	if err != nil {
+		d.Logger.Error("读取用户失败", "id", id, "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	if target == nil {
+		d.renderErrorPage(w, http.StatusNotFound, "用户不存在")
+		return
+	}
+	if d.isSuperAdmin(target) {
+		d.renderMembers(w, r, user, http.StatusBadRequest, "", "超级管理员账号不能在这里重置密码", nil)
+		return
+	}
+	if target.ID == user.ID {
+		d.renderMembers(w, r, user, http.StatusBadRequest, "", "请到「设置」中修改自己的密码", nil)
+		return
+	}
+	password, err := generateRandomPassword()
+	if err != nil {
+		d.Logger.Error("生成随机密码失败", "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	hash, err := d.Passwords.Hash(password)
+	if err != nil {
+		d.Logger.Error("生成口令哈希失败", "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	if err := d.Store.UpdatePassword(r.Context(), target.ID, hash, auth.Algorithm); err != nil {
+		d.Logger.Error("更新口令失败", "user_id", target.ID, "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	if err := d.Store.DeleteSessionsForUser(r.Context(), target.ID); err != nil {
+		d.Logger.Warn("清理会话失败", "user_id", target.ID, "error", err)
+	}
+	d.audit(r, user.ID, "admin.user.reset_password", "user", target.Username)
+	notice := fmt.Sprintf("已重置「%s」的密码，新密码为：%s（请转告该用户，登录后到设置中修改）", target.Username, password)
+	d.renderMembers(w, r, user, http.StatusOK, notice, "", nil)
 }
 
 // handleMemberDelete 处理删除用户（同时清理解锁的报告/附件磁盘文件）。

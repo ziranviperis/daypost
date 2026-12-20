@@ -868,23 +868,21 @@
   if (addUserForm) {
     var addUserRole = addUserForm.querySelector('select[name=role]');
     var addUserGroup = addUserForm.querySelector('select[name=group]');
+    var addUserGroupRow = document.getElementById('add-user-group-row');
+    var addUserGroupsRow = document.getElementById('add-user-groups-row');
+    var addUserGroupChecks = addUserGroupsRow ? addUserGroupsRow.querySelectorAll('input[name=groups]') : [];
     var syncAddGroup = function () {
-      if (!addUserRole || !addUserGroup) return;
-      var first = addUserGroup.options[0];
-      if (addUserRole.value === 'teacher') {
-        if (first) { first.disabled = true; first.hidden = true; }
-        if (addUserGroup.value === '0') addUserGroup.value = '';
-        addUserGroup.required = true;
-      } else {
-        if (first) { first.disabled = false; first.hidden = false; }
-        if (addUserGroup.value === '') addUserGroup.value = '0';
-        addUserGroup.required = false;
-      }
+      if (!addUserRole) return;
+      var teacher = addUserRole.value === 'teacher';
+      if (addUserGroupRow) addUserGroupRow.hidden = teacher;
+      if (addUserGroup) addUserGroup.disabled = teacher;
+      if (addUserGroupsRow) addUserGroupsRow.hidden = !teacher;
+      Array.prototype.forEach.call(addUserGroupChecks, function (box) {
+        box.disabled = !teacher;
+      });
     };
-    if (addUserRole) {
-      addUserRole.addEventListener('change', syncAddGroup);
-      syncAddGroup();
-    }
+    addUserRole.addEventListener('change', syncAddGroup);
+    syncAddGroup();
   }
 
   // 批量选择
@@ -926,20 +924,25 @@
     var editDisplay = document.getElementById('member-edit-display');
     var editRole = document.getElementById('member-edit-role');
     var editGroup = document.getElementById('member-edit-group');
-    var editGroupHint = document.getElementById('member-edit-group-hint');
+    var editGroupRow = document.getElementById('member-edit-group-row');
+    var editGroupsRow = document.getElementById('member-edit-groups-row');
+    var editGroupChecks = editGroupsRow ? editGroupsRow.querySelectorAll('input[name=groups]') : [];
     var editStatus = document.getElementById('member-edit-status');
-    var editPassword = document.getElementById('member-edit-password');
     var editAdmin = document.getElementById('member-edit-admin');
+    var editResetForm = document.getElementById('member-reset-form');
     var editTrigger = null;
-    var groupHintText = editGroupHint ? editGroupHint.textContent : '';
 
     var syncEditGroupState = function () {
-      var sameTeacher = editRole.value === 'teacher' && editForm.getAttribute('data-original-role') === 'teacher';
-      editGroup.disabled = sameTeacher;
-      if (editGroupHint) {
-        editGroupHint.textContent = groupHintText;
-        editGroupHint.hidden = !sameTeacher;
-      }
+      var role = editRole.value;
+      var original = editForm.getAttribute('data-original-role');
+      var showSingle = role === 'student';
+      var showMulti = role === 'teacher' && original !== 'teacher';
+      if (editGroupRow) editGroupRow.hidden = !showSingle;
+      if (editGroup) editGroup.disabled = !showSingle;
+      if (editGroupsRow) editGroupsRow.hidden = !showMulti;
+      Array.prototype.forEach.call(editGroupChecks, function (box) {
+        box.disabled = !showMulti;
+      });
     };
     var closeEdit = function () {
       if (editBackdrop.hidden) return;
@@ -953,14 +956,19 @@
       editTrigger = trigger;
       editBackdrop.hidden = false;
       document.body.style.overflow = 'hidden';
-      editForm.action = '/members/' + row.getAttribute('data-member-id');
+      var memberID = row.getAttribute('data-member-id');
+      editForm.action = '/members/' + memberID;
+      if (editResetForm) editResetForm.action = '/members/' + memberID + '/reset-password';
       editForm.setAttribute('data-original-role', row.getAttribute('data-role') || 'student');
       if (editSub) editSub.textContent = row.getAttribute('data-username') || '';
       editDisplay.value = row.getAttribute('data-display-name') || '';
       editRole.value = row.getAttribute('data-role') || 'student';
-      editGroup.value = row.getAttribute('data-group-id') || '0';
+      var groupID = row.getAttribute('data-group-id') || '0';
+      editGroup.value = groupID;
+      Array.prototype.forEach.call(editGroupChecks, function (box) {
+        box.checked = groupID !== '0' && box.value === groupID;
+      });
       editStatus.value = row.getAttribute('data-active') === '1' ? 'active' : 'disabled';
-      editPassword.value = '';
       editAdmin.checked = row.getAttribute('data-admin') === '1';
       syncEditGroupState();
       editDisplay.focus();

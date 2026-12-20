@@ -1,109 +1,119 @@
 {{define "content"}}
-<section class="card">
-  <header class="card-head">
-    <div class="card-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-    </div>
-    <div>
-      <h1 class="card-title">成员管理</h1>
-      <p class="card-sub">管理用户、身份与权限</p>
-    </div>
-    <div class="head-actions">
-      <button class="btn-ghost head-btn" type="button" data-modal-open="import-user-modal">导入学生</button>
-      <button class="btn-primary head-btn" type="button" data-modal-open="add-user-modal">＋ 添加用户</button>
-    </div>
-  </header>
-  <div class="card-body">
-    {{if .Notice}}<p class="form-ok">{{.Notice}}</p>{{end}}
-    {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
-    {{with .ImportResult}}
-    <div class="import-result">
-      <strong>导入完成：</strong>共 {{.Total}} 行，成功 {{.Success}} 人，失败 {{len .Failures}} 行。
-      {{if .Failures}}<ul class="import-errors">{{range .Failures}}<li>{{.}}</li>{{end}}</ul>{{end}}
-    </div>
-    {{end}}
-
-    <div class="stat-tiles">
-      {{range .Stats}}
-      <div class="stat-tile">
-        <span class="stat-icon{{if .Kind}} stat-icon--{{.Kind}}{{end}}">
-          {{if eq .Icon "users"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>{{end}}
-          {{if eq .Icon "check"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg>{{end}}
-          {{if eq .Icon "alert"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>{{end}}
-        </span>
-        <div class="stat-body">
-          <div class="stat-label">{{.Label}}</div>
-          <div class="stat-value">{{.Value}}{{if .Sub}}<span class="stat-sub">{{.Sub}}</span>{{end}}</div>
+<div class="members-cards">
+  <section class="card members-side-card">
+    <header class="card-head card-head--compact">
+      <div class="card-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </div>
+      <div>
+        <h1 class="card-title">成员管理</h1>
+        <p class="card-sub">管理用户、身份与权限</p>
+      </div>
+    </header>
+    <div class="card-body">
+      <div class="stat-tiles members-stats">
+        {{range .Stats}}
+        <div class="stat-tile">
+          <span class="stat-icon{{if .Kind}} stat-icon--{{.Kind}}{{end}}">
+            {{if eq .Icon "users"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 20v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>{{end}}
+            {{if eq .Icon "check"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.5 2.5L16 9.5"/></svg>{{end}}
+            {{if eq .Icon "alert"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>{{end}}
+          </span>
+          <div class="stat-body">
+            <div class="stat-label">{{.Label}}</div>
+            <div class="stat-value">{{.Value}}{{if .Sub}}<span class="stat-sub">{{.Sub}}</span>{{end}}</div>
+          </div>
         </div>
+        {{end}}
+      </div>
+      <div class="member-actions">
+        <button class="btn-ghost" type="button" data-modal-open="import-user-modal">导入学生</button>
+        <button class="btn-primary" type="button" data-modal-open="add-user-modal">＋ 添加用户</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card members-main-card">
+    <header class="card-head card-head--compact">
+      <div class="card-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      </div>
+      <div>
+        <h2 class="card-title">用户列表</h2>
+        <p class="card-sub">共 {{len .Rows}} 名用户</p>
+      </div>
+      <div class="member-search-box">
+        <input class="input" id="member-search" type="search" placeholder="搜索用户名或姓名..." aria-label="搜索用户">
+      </div>
+    </header>
+    <div class="card-body">
+      {{if .Notice}}<p class="form-ok">{{.Notice}}</p>{{end}}
+      {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
+      {{with .ImportResult}}
+      <div class="import-result">
+        <strong>导入完成：</strong>共 {{.Total}} 行，成功 {{.Success}} 人，失败 {{len .Failures}} 行。
+        {{if .Failures}}<ul class="import-errors">{{range .Failures}}<li>{{.}}</li>{{end}}</ul>{{end}}
       </div>
       {{end}}
-    </div>
 
-    <div class="detail-head">
-      <div class="detail-title">用户列表</div>
-      <div class="detail-filters">
-        <input class="input" id="member-search" type="search" placeholder="搜索用户名或姓名...">
+      <form class="batch-bar" id="member-batch-form" method="post" action="/members/batch">
+        <span class="batch-count" id="batch-count">已选 0 人</span>
+        <select class="input select-input" name="action" id="batch-action" aria-label="批量操作">
+          <option value="enable">启用账号</option>
+          <option value="disable">禁用账号</option>
+          <option value="grant_admin">授予管理员身份</option>
+          <option value="revoke_admin">取消管理员身份</option>
+          <option value="role_student">设为学生</option>
+          <option value="role_teacher">设为教师</option>
+        </select>
+        <select class="input select-input" name="group" id="batch-group" aria-label="目标组">
+          <option value="-1">不修改组</option>
+          <option value="0">未分组</option>
+          {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+        </select>
+        <button class="btn-ghost btn-sm" type="submit" id="batch-apply">应用到选中</button>
+      </form>
+
+      <div class="table-wrap">
+        <table class="detail-table" id="member-table">
+          <thead>
+            <tr><th class="cell-check"><input type="checkbox" id="member-select-all" aria-label="全选"></th><th>用户</th><th>身份</th><th>所属组</th><th>状态</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            {{range .Rows}}
+            <tr data-search="{{.DisplayName}} {{.Username}}"
+                data-member-id="{{.ID}}" data-username="{{.Username}}" data-display-name="{{.DisplayName}}"
+                data-role="{{.BaseRole}}" data-group-id="{{.GroupID}}"
+                data-admin="{{if .IsAdmin}}1{{else}}0{{end}}" data-active="{{if .Active}}1{{else}}0{{end}}">
+              <td class="cell-check"><input type="checkbox" class="member-check" name="ids" value="{{.ID}}" form="member-batch-form"{{if .SuperAdmin}} disabled title="超级管理员不参与批量操作"{{end}} aria-label="选择 {{.Username}}"></td>
+              <td>
+                <span class="user-cell">
+                  <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
+                  <span class="user-cell-text">
+                    <span class="user-cell-name">{{.DisplayName}}</span>
+                    <span class="user-cell-id">{{.Username}}</span>
+                  </span>
+                </span>
+              </td>
+              <td>{{range .Roles}}<span class="pill {{if eq .Kind "admin"}}pill--admin{{else}}pill--info{{end}}">{{.Name}}</span> {{end}}</td>
+              <td>{{if .GroupName}}<span class="group-tag">{{.GroupName}}</span>{{else}}<span class="cell-empty">—</span>{{end}}</td>
+              <td>{{if .Active}}<span class="pill pill--ok">启用</span>{{else}}<span class="pill pill--muted">禁用</span>{{end}}</td>
+              <td class="cell-actions">
+                {{if .SuperAdmin}}<span class="cell-empty">—</span>{{else}}
+                <button class="link-strong" type="button" data-edit-member>编辑</button>
+                <form class="row-action-form" method="post" action="/members/{{.ID}}/delete" data-confirm="确定删除用户「{{.Username}}」吗？该用户的报告与附件也会一并删除。">
+                  <button class="link-btn danger-btn" type="submit">删除</button>
+                </form>
+                {{end}}
+              </td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
       </div>
     </div>
-
-    <form class="batch-bar" id="member-batch-form" method="post" action="/members/batch">
-      <span class="batch-count" id="batch-count">已选 0 人</span>
-      <select class="input select-input" name="action" id="batch-action" aria-label="批量操作">
-        <option value="enable">启用账号</option>
-        <option value="disable">禁用账号</option>
-        <option value="grant_admin">授予管理员身份</option>
-        <option value="revoke_admin">取消管理员身份</option>
-        <option value="role_student">设为学生</option>
-        <option value="role_teacher">设为教师</option>
-      </select>
-      <select class="input select-input" name="group" id="batch-group" aria-label="目标组">
-        <option value="-1">不修改组</option>
-        <option value="0">未分组</option>
-        {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-      </select>
-      <button class="btn-ghost btn-sm" type="submit" id="batch-apply">应用到选中</button>
-    </form>
-
-    <div class="table-wrap">
-      <table class="detail-table" id="member-table">
-        <thead>
-          <tr><th class="cell-check"><input type="checkbox" id="member-select-all" aria-label="全选"></th><th>用户</th><th>身份</th><th>所属组</th><th>状态</th><th>操作</th></tr>
-        </thead>
-        <tbody>
-          {{range .Rows}}
-          <tr data-search="{{.DisplayName}} {{.Username}}"
-              data-member-id="{{.ID}}" data-username="{{.Username}}" data-display-name="{{.DisplayName}}"
-              data-role="{{.BaseRole}}" data-group-id="{{.GroupID}}"
-              data-admin="{{if .IsAdmin}}1{{else}}0{{end}}" data-active="{{if .Active}}1{{else}}0{{end}}">
-            <td class="cell-check"><input type="checkbox" class="member-check" name="ids" value="{{.ID}}" form="member-batch-form"{{if .SuperAdmin}} disabled title="超级管理员不参与批量操作"{{end}} aria-label="选择 {{.Username}}"></td>
-            <td>
-              <span class="user-cell">
-                <span class="avatar avatar-sm" aria-hidden="true">{{.Avatar}}</span>
-                <span class="user-cell-text">
-                  <span class="user-cell-name">{{.DisplayName}}</span>
-                  <span class="user-cell-id">{{.Username}}</span>
-                </span>
-              </span>
-            </td>
-            <td>{{range .Roles}}<span class="pill {{if eq .Kind "admin"}}pill--admin{{else}}pill--info{{end}}">{{.Name}}</span> {{end}}</td>
-            <td>{{if .GroupName}}<span class="group-tag">{{.GroupName}}</span>{{else}}<span class="cell-empty">—</span>{{end}}</td>
-            <td>{{if .Active}}<span class="pill pill--ok">启用</span>{{else}}<span class="pill pill--muted">禁用</span>{{end}}</td>
-            <td class="cell-actions">
-              {{if .SuperAdmin}}<span class="cell-empty">—</span>{{else}}
-              <button class="link-strong" type="button" data-edit-member>编辑</button>
-              <form class="row-action-form" method="post" action="/members/{{.ID}}/delete" data-confirm="确定删除用户「{{.Username}}」吗？该用户的报告与附件也会一并删除。">
-                <button class="link-btn danger-btn" type="submit">删除</button>
-              </form>
-              {{end}}
-            </td>
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
-    <div class="detail-foot">共 {{len .Rows}} 名用户</div>
-  </div>
-</section>
+  </section>
+</div>
 
 <div class="modal-backdrop" id="add-user-modal" hidden>
   <div class="modal modal--md" role="dialog" aria-modal="true" aria-labelledby="add-user-title">
@@ -135,12 +145,22 @@
             <option value="teacher">教师</option>
           </select>
         </div>
-        <div class="auth-row">
+        <div class="auth-row" id="add-user-group-row">
           <label for="add-user-group">所属组</label>
           <select class="input select-input" id="add-user-group" name="group">
             <option value="0">未分组</option>
             {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
+        </div>
+        <div class="auth-row" id="add-user-groups-row" hidden>
+          <label>所属组（可多选）</label>
+          <div class="multi-group-box">
+            {{range .GroupOptions}}
+            <label class="picker-item"><input type="checkbox" name="groups" value="{{.ID}}"><span class="picker-name">{{.Name}}</span></label>
+            {{else}}
+            <p class="muted">还没有组，请先在组管理中创建</p>
+            {{end}}
+          </div>
         </div>
         <div class="auth-row">
           <label class="check-inline"><input type="checkbox" name="is_admin" value="1">管理员身份</label>
@@ -215,24 +235,33 @@
             <option value="teacher">教师</option>
           </select>
         </div>
-        <div class="auth-row">
+        <div class="auth-row" id="member-edit-group-row">
           <label for="member-edit-group">所属组</label>
           <select class="input select-input" id="member-edit-group" name="group">
             <option value="0">未分组</option>
             {{range .GroupOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
           </select>
-          <p class="form-hint" id="member-edit-group-hint" hidden>教师的组管理范围请在「组管理」中调整；这里不会修改已有组范围。</p>
         </div>
-        <div class="auth-row">
+        <div class="auth-row" id="member-edit-groups-row" hidden>
+          <label>所属组（可多选）</label>
+          <div class="multi-group-box">
+            {{range .GroupOptions}}
+            <label class="picker-item"><input type="checkbox" name="groups" value="{{.ID}}"><span class="picker-name">{{.Name}}</span></label>
+            {{else}}
+            <p class="muted">还没有组，请先在组管理中创建</p>
+            {{end}}
+          </div>
+        </div>
+        <div class="auth-row auth-row--inline">
           <label for="member-edit-status">状态</label>
           <select class="input select-input" id="member-edit-status" name="status">
             <option value="active">启用</option>
             <option value="disabled">禁用</option>
           </select>
         </div>
-        <div class="auth-row">
-          <label for="member-edit-password">重置密码（可选）</label>
-          <input class="input" id="member-edit-password" name="password" type="password" autocomplete="new-password" placeholder="留空则不修改">
+        <div class="auth-row auth-row--inline">
+          <span class="auth-row-label">重置密码</span>
+          <button class="btn-ghost btn-sm" type="submit" form="member-reset-form" id="member-reset-btn">重置为随机密码</button>
         </div>
         <div class="auth-row">
           <label class="check-inline"><input type="checkbox" id="member-edit-admin" name="is_admin" value="1">管理员身份</label>
@@ -242,6 +271,7 @@
           <button class="btn-primary" type="submit">保存</button>
         </div>
       </form>
+      <form id="member-reset-form" method="post" data-confirm="确定重置该用户的密码吗？重置后其旧密码和登录状态会失效。"></form>
     </div>
   </div>
 </div>
