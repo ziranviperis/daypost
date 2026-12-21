@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"daypost/internal/auth"
@@ -293,6 +294,10 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 		fail("请输入初始密码")
 		return
 	}
+	if err := auth.ValidatePassword(password); err != nil {
+		fail(err.Error())
+		return
+	}
 	if role != domain.RoleStudent && role != domain.RoleTeacher {
 		fail("基础身份只能是学生或教师")
 		return
@@ -361,11 +366,12 @@ func (d Deps) handleMemberCreate(w http.ResponseWriter, r *http.Request, user *d
 		return
 	}
 	params := store.CreateUserParams{
-		Username:     username,
-		DisplayName:  displayName,
-		PasswordHash: hash,
-		PasswordAlgo: auth.Algorithm,
-		RoleCode:     role,
+		Username:           username,
+		DisplayName:        displayName,
+		PasswordHash:       hash,
+		PasswordAlgo:       auth.Algorithm,
+		RoleCode:           role,
+		MustChangePassword: true,
 	}
 	if role == domain.RoleStudent {
 		if studentGroupID > 0 {
@@ -623,7 +629,7 @@ func (d Deps) handleMemberResetPassword(w http.ResponseWriter, r *http.Request, 
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
 	}
-	if err := d.Store.UpdatePassword(r.Context(), target.ID, hash, auth.Algorithm); err != nil {
+	if err := d.Store.UpdatePassword(r.Context(), target.ID, hash, auth.Algorithm, true); err != nil {
 		d.Logger.Error("更新口令失败", "user_id", target.ID, "error", err)
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
@@ -856,9 +862,13 @@ func (d Deps) handleMemberImport(w http.ResponseWriter, r *http.Request, user *d
 	if !d.requireMemberAdmin(w, r, user) {
 		return
 	}
+	// 每行口令都要做一次 argon2id（64 MiB / 3 轮），大批量导入可能远超
+	// 全局 30 秒写超时；仅对管理员主动发起的导入请求延长到 5 分钟。
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	fail := func(msg string) {
 		d.renderMembers(w, r, user, http.StatusBadRequest, "", msg, nil)
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		fail("请上传正确的 Excel 文件（不超过 5 MB）")
 		return
@@ -961,8 +971,8 @@ func (d Deps) importStudentRows(r *http.Request, rows [][]string, defaultPasswor
 		result.Failures = append(result.Failures, "第一行需要包含表头：用户名、姓名、初始密码、组别")
 		return result, nil
 	}
-	if len(rows)-headerRow-1 > 2000 {
-		result.Failures = append(result.Failures, "单次最多导入 2000 行")
+	if len(rows)-headerRow-1 > 1000 {
+		result.Failures = append(result.Failures, "单次最多导入 1000 行")
 		return result, nil
 	}
 
@@ -993,6 +1003,10 @@ func (d Deps) importStudentRows(r *http.Request, rows [][]string, defaultPasswor
 	seenInFile := map[string]bool{}
 
 	for i := headerRow + 1; i < len(rows); i++ {
+		if err := r.Context().Err(); err != nil {
+			result.Failures = append(result.Failures, "导入请求已取消，后续行未处理")
+			break
+		}
 		row := rows[i]
 		allEmpty := true
 		for _, v := range row {
@@ -1045,17 +1059,22 @@ func (d Deps) importStudentRows(r *http.Request, rows [][]string, defaultPasswor
 			}
 			gid = id
 		}
+		if err := auth.ValidatePassword(password); err != nil {
+			result.Failures = append(result.Failures, rowLabel+err.Error())
+			continue
+		}
 		hash, err := d.Passwords.Hash(password)
 		if err != nil {
 			result.Failures = append(result.Failures, rowLabel+"生成密码失败")
 			continue
 		}
 		params := store.CreateUserParams{
-			Username:     username,
-			DisplayName:  displayName,
-			PasswordHash: hash,
-			PasswordAlgo: auth.Algorithm,
-			RoleCode:     domain.RoleStudent,
+			Username:           username,
+			DisplayName:        displayName,
+			PasswordHash:       hash,
+			PasswordAlgo:       auth.Algorithm,
+			RoleCode:           domain.RoleStudent,
+			MustChangePassword: true,
 		}
 		if gid > 0 {
 			params.OrgUnitID = &gid

@@ -25,12 +25,13 @@ type fieldView struct {
 
 type reportData struct {
 	baseData
-	Date      string
-	DateLabel string
-	Heading   string
-	Subtitle  string
-	Fields    []fieldView
-	Error     string
+	Date          string
+	DateLabel     string
+	Heading       string
+	Subtitle      string
+	Fields        []fieldView
+	Error         string
+	DraftRestored bool
 }
 
 func (d Deps) handleReportToday(w http.ResponseWriter, r *http.Request, user *domain.User) {
@@ -59,38 +60,68 @@ func (d Deps) handleReportPage(w http.ResponseWriter, r *http.Request, user *dom
 	if blocks == nil {
 		blocks = map[string]string{}
 	}
-	// 用户草稿（一个用户一份，不分日期）：有草稿就优先回填
-	if draftBlocks, ok, err := d.Reports.LoadDraft(r.Context(), user); err != nil {
-		d.Logger.Warn("读取草稿失败", "user_id", user.ID, "error", err)
-	} else if ok && len(draftBlocks) > 0 {
-		blocks = draftBlocks
+	draftRestored := false
+	// 草稿按日期隔离；已有正式报告时，只恢复基于当前报告版本的草稿。
+	if draft, ok, err := d.Reports.LoadDraft(r.Context(), user, date); err != nil {
+		d.Logger.Warn("读取草稿失败", "user_id", user.ID, "date", date, "error", err)
+	} else if ok && len(draft.Blocks) > 0 {
+		if view.Report == nil || draft.Version == view.Report.Version {
+			blocks = draft.Blocks
+			draftRestored = true
+		} else if clearErr := d.Reports.ClearDraft(r.Context(), user.ID, date); clearErr != nil {
+			d.Logger.Warn("清理过期草稿失败", "user_id", user.ID, "date", date, "error", clearErr)
+		}
 	}
-	d.renderReportPage(w, r, user, date, view.Fields, blocks, http.StatusOK, "")
+	d.renderReportPage(w, r, user, date, view.Fields, blocks, http.StatusOK, "", draftRestored)
 }
 
 type draftRequest struct {
+	Date   string            `json:"date"`
 	Blocks map[string]string `json:"blocks"`
 }
 
-// handleSaveDraft 保存用户草稿：一个用户只保留一份，与日期无关。
+// handleSaveDraft 保存用户某日期的草稿。
 func (d Deps) handleSaveDraft(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.CanSubmit() {
+		writeJSONError(w, http.StatusForbidden, domain.CodeForbidden)
+		return
+	}
 	var req draftRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil || req.Blocks == nil {
+	if err := decoder.Decode(&req); err != nil || req.Blocks == nil || !validDate(req.Date) {
 		writeJSONError(w, http.StatusBadRequest, domain.CodePayloadInvalid)
 		return
 	}
-	if err := d.Reports.SaveDraft(r.Context(), user, req.Blocks); err != nil {
-		d.Logger.Error("保存草稿失败", "user_id", user.ID, "error", err)
+	if err := d.Reports.SaveDraft(r.Context(), user, req.Date, req.Blocks); err != nil {
+		if _, ok := domain.AsError(err); ok {
+			writeJSONError(w, http.StatusBadRequest, domain.CodePayloadInvalid)
+			return
+		}
+		d.Logger.Error("保存草稿失败", "user_id", user.ID, "date", req.Date, "error", err)
 		writeJSONError(w, http.StatusInternalServerError, domain.CodeInternal)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// handleDiscardDraft 丢弃某日期草稿，回到已提交内容或空白表单。
+func (d Deps) handleDiscardDraft(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	date := r.PostFormValue("date")
+	if !validDate(date) {
+		d.renderErrorPage(w, http.StatusNotFound, "日期格式不正确")
+		return
+	}
+	if err := d.Reports.ClearDraft(r.Context(), user.ID, date); err != nil {
+		d.Logger.Error("丢弃草稿失败", "user_id", user.ID, "date", date, "error", err)
+		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
+		return
+	}
+	http.Redirect(w, r, "/report/"+date, http.StatusSeeOther)
+}
+
 // renderReportPage 渲染提交/修改表单。blocks 是当前要回填的内容。
-func (d Deps) renderReportPage(w http.ResponseWriter, r *http.Request, user *domain.User, date string, fields []domain.Field, blocks map[string]string, status int, formErr string) {
+func (d Deps) renderReportPage(w http.ResponseWriter, r *http.Request, user *domain.User, date string, fields []domain.Field, blocks map[string]string, status int, formErr string, draftRestored bool) {
 	existing, err := d.Store.ReportByUserDate(r.Context(), user.ID, date)
 	if err != nil {
 		d.Logger.Error("读取报告失败", "user_id", user.ID, "date", date, "error", err)
@@ -99,10 +130,11 @@ func (d Deps) renderReportPage(w http.ResponseWriter, r *http.Request, user *dom
 	}
 
 	data := reportData{
-		baseData:  d.base(r, user, "报告提交", "report"),
-		Date:      date,
-		DateLabel: dateLabel(date, d.Reports.Location),
-		Error:     formErr,
+		baseData:      d.base(r, user, "报告提交", "report"),
+		Date:          date,
+		DateLabel:     dateLabel(date, d.Reports.Location),
+		Error:         formErr,
+		DraftRestored: draftRestored,
 	}
 	if existing != nil {
 		data.Heading = "修改报告"
@@ -152,6 +184,7 @@ func (d Deps) handleSubmit(w http.ResponseWriter, r *http.Request, user *domain.
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := r.ParseForm(); err != nil {
 		d.renderErrorPage(w, http.StatusBadRequest, "请求内容格式不正确")
 		return
@@ -170,7 +203,7 @@ func (d Deps) handleSubmit(w http.ResponseWriter, r *http.Request, user *domain.
 
 	if _, err := d.Reports.Submit(r.Context(), user, date, blocks); err != nil {
 		if _, ok := domain.AsError(err); ok {
-			d.renderReportPage(w, r, user, date, fields, blocks, http.StatusUnprocessableEntity, errorText(err))
+			d.renderReportPage(w, r, user, date, fields, blocks, http.StatusUnprocessableEntity, errorText(err), false)
 			return
 		}
 		d.Logger.Error("提交报告失败", "user_id", user.ID, "date", date, "error", err)

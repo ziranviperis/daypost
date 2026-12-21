@@ -119,7 +119,7 @@ func TestSubmitOnTimeWritesMarkdown(t *testing.T) {
 		t.Errorf("字段数量 = %d，期望 4（由 report_fields 表决定）", len(view.Fields))
 	}
 
-	path := f.service.Files.Path(f.user.ID, "2026-12-07")
+	path := f.service.Files.VersionPath(f.user.ID, "2026-12-07", 1)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("报告文件未落盘: %v", err)
@@ -327,7 +327,7 @@ func TestResubmitKeepsDisabledFieldContent(t *testing.T) {
 		t.Fatalf("重新提交失败: %v", err)
 	}
 
-	raw, err := os.ReadFile(f.service.Files.Path(f.user.ID, "2026-12-07"))
+	raw, err := os.ReadFile(f.service.Files.VersionPath(f.user.ID, "2026-12-07", 2))
 	if err != nil {
 		t.Fatalf("读取报告文件失败: %v", err)
 	}
@@ -363,24 +363,138 @@ func TestDraftLifecycle(t *testing.T) {
 	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
 	f := newFixture(t, now)
 
-	if err := f.service.SaveDraft(context.Background(), f.user, map[string]string{
+	if err := f.service.SaveDraft(context.Background(), f.user, "2026-12-07", map[string]string{
 		"plan": "草稿计划", "content": "草稿内容",
 	}); err != nil {
 		t.Fatalf("保存草稿失败: %v", err)
 	}
 
-	blocks, ok, err := f.service.LoadDraft(context.Background(), f.user)
-	if err != nil || !ok {
+	draft, ok, err := f.service.LoadDraft(context.Background(), f.user, "2026-12-07")
+	if err != nil || !ok || draft == nil {
 		t.Fatalf("读取草稿失败: ok=%v err=%v", ok, err)
 	}
-	if blocks["plan"] != "草稿计划" || blocks["content"] != "草稿内容" {
-		t.Errorf("草稿内容回读不一致: %v", blocks)
+	if draft.Blocks["plan"] != "草稿计划" || draft.Blocks["content"] != "草稿内容" {
+		t.Errorf("草稿内容回读不一致: %v", draft.Blocks)
+	}
+	if draft.Version != 0 {
+		t.Errorf("无报告时草稿版本应为 0，实际 %d", draft.Version)
+	}
+	if _, ok, err := f.service.LoadDraft(context.Background(), f.user, "2026-12-06"); err != nil || ok {
+		t.Errorf("草稿不应跨日期出现: ok=%v err=%v", ok, err)
 	}
 
-	if err := f.service.ClearDraft(f.user.ID); err != nil {
+	if err := f.service.ClearDraft(context.Background(), f.user.ID, "2026-12-07"); err != nil {
 		t.Fatalf("清理草稿失败: %v", err)
 	}
-	if _, ok, err := f.service.LoadDraft(context.Background(), f.user); err != nil || ok {
+	if _, ok, err := f.service.LoadDraft(context.Background(), f.user, "2026-12-07"); err != nil || ok {
 		t.Errorf("清理后不应再有草稿: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestDraftTracksReportVersion(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
+	f := newFixture(t, now)
+	ctx := context.Background()
+
+	if _, err := f.service.Submit(ctx, f.user, "2026-12-07", validBlocks()); err != nil {
+		t.Fatalf("首次提交失败: %v", err)
+	}
+	if err := f.service.SaveDraft(ctx, f.user, "2026-12-07", map[string]string{
+		"plan": "修改稿", "content": "修改稿内容",
+	}); err != nil {
+		t.Fatalf("保存修改草稿失败: %v", err)
+	}
+	draft, ok, err := f.service.LoadDraft(ctx, f.user, "2026-12-07")
+	if err != nil || !ok || draft == nil {
+		t.Fatalf("读取修改草稿失败: ok=%v err=%v", ok, err)
+	}
+	if draft.Version != 1 {
+		t.Fatalf("草稿应记录基于 v1，实际 %d", draft.Version)
+	}
+
+	if _, err := f.service.Submit(ctx, f.user, "2026-12-07", validBlocks()); err != nil {
+		t.Fatalf("第二次提交失败: %v", err)
+	}
+	// 草稿在提交后已被清理；再构造一个基于旧版本的草稿文件，验证版本号能区分。
+	oldPath := f.service.Files.DraftPathForDate(f.user.ID, "2026-12-07")
+	old := []byte("---\nreport_date: 2026-12-07\nversion: 1\n---\n\n## 学习计划 <!-- field:plan -->\n\n旧稿\n")
+	if err := os.WriteFile(oldPath, old, 0o640); err != nil {
+		t.Fatalf("写入旧草稿失败: %v", err)
+	}
+	stale, ok, err := f.service.LoadDraft(ctx, f.user, "2026-12-07")
+	if err != nil || !ok || stale == nil {
+		t.Fatalf("读取旧草稿失败: ok=%v err=%v", ok, err)
+	}
+	if stale.Version != 1 {
+		t.Errorf("旧草稿版本 = %d，期望 1", stale.Version)
+	}
+}
+
+func TestSubmitFailureKeepsOldVersionReadable(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
+	f := newFixture(t, now)
+	ctx := context.Background()
+
+	if _, err := f.service.Submit(ctx, f.user, "2026-12-07", validBlocks()); err != nil {
+		t.Fatalf("首次提交失败: %v", err)
+	}
+	if _, err := f.db.Exec(`CREATE TRIGGER fail_reports_update BEFORE UPDATE ON reports
+		BEGIN SELECT RAISE(ABORT, 'forced failure'); END`); err != nil {
+		t.Fatalf("创建失败触发器失败: %v", err)
+	}
+	updated := validBlocks()
+	updated["reflect"] = "这次数据库提交应该失败"
+	if _, err := f.service.Submit(ctx, f.user, "2026-12-07", updated); err == nil {
+		t.Fatal("数据库提交失败时 Submit 应返回错误")
+	}
+
+	// 旧版本文件仍应可读，数据库仍指向 v1。
+	view, err := f.service.Get(ctx, f.user, "2026-12-07")
+	if err != nil {
+		t.Fatalf("提交失败后旧报告应仍可读: %v", err)
+	}
+	if view.Report == nil || view.Report.Version != 1 {
+		t.Fatalf("报告版本应保持 v1，实际 %+v", view.Report)
+	}
+	if view.Blocks["reflect"] != validBlocks()["reflect"] {
+		t.Errorf("读取到了失败提交的内容: %q", view.Blocks["reflect"])
+	}
+	if _, err := os.Stat(f.service.Files.VersionPath(f.user.ID, "2026-12-07", 1)); err != nil {
+		t.Errorf("v1 版本文件不应被删除: %v", err)
+	}
+}
+
+func TestLegacyCurrentFileMigratesOnResubmit(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, shanghai)
+	f := newFixture(t, now)
+	ctx := context.Background()
+
+	// 模拟 v0.1：数据库有 v1，正文只存在旧版 current 文件，没有 history 版本文件。
+	if _, err := f.service.Submit(ctx, f.user, "2026-12-07", validBlocks()); err != nil {
+		t.Fatalf("首次提交失败: %v", err)
+	}
+	versionPath := f.service.Files.VersionPath(f.user.ID, "2026-12-07", 1)
+	legacyPath := f.service.Files.Path(f.user.ID, "2026-12-07")
+	raw, err := os.ReadFile(versionPath)
+	if err != nil {
+		t.Fatalf("读取 v1 文件失败: %v", err)
+	}
+	if err := os.WriteFile(legacyPath, raw, 0o640); err != nil {
+		t.Fatalf("写入旧版 current 文件失败: %v", err)
+	}
+	if err := os.Remove(versionPath); err != nil {
+		t.Fatalf("移除版本文件失败: %v", err)
+	}
+	if _, err := f.service.Get(ctx, f.user, "2026-12-07"); err != nil {
+		t.Fatalf("应能回退读取旧版 current 文件: %v", err)
+	}
+	if _, err := f.service.Submit(ctx, f.user, "2026-12-07", validBlocks()); err != nil {
+		t.Fatalf("重提失败: %v", err)
+	}
+	if _, err := os.Stat(f.service.Files.VersionPath(f.user.ID, "2026-12-07", 1)); err != nil {
+		t.Errorf("旧版 current 应迁移为 v1 版本文件: %v", err)
+	}
+	if _, err := os.Stat(f.service.Files.VersionPath(f.user.ID, "2026-12-07", 2)); err != nil {
+		t.Errorf("新提交应写入 v2 版本文件: %v", err)
 	}
 }

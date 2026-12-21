@@ -7,6 +7,7 @@
     <h1 class="card-title">设置</h1>
   </header>
   <div class="card-body">
+    {{if .Force}}<p class="form-error">首次登录必须修改初始密码后才能继续使用系统。</p>{{end}}
     {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
     <div class="settings-info">
       <div class="settings-row"><span class="settings-key">账号</span><span class="settings-val">{{.User.Username}}</span></div>
@@ -29,6 +30,7 @@
         <label for="confirm">确认新密码</label>
         <input class="input" id="confirm" name="confirm" type="password" autocomplete="new-password" required>
       </div>
+      <p class="form-hint">新密码需为 8–128 个字符。</p>
       <div class="card-foot">
         <button class="btn-primary" type="submit">保存新密码</button>
       </div>

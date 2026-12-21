@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -67,7 +68,7 @@ func (s *Service) Get(ctx context.Context, user *domain.User, date string) (*Vie
 
 	blocks := make(map[string]string, len(fields))
 	if report != nil {
-		raw, err := s.Files.ReadFile(s.Files.Path(user.ID, date))
+		raw, err := s.Files.ReadVersion(user.ID, date, report.Version)
 		if err != nil {
 			s.logger().Error("读取报告正文失败", "user_id", user.ID, "date", date, "error", err)
 			return nil, domain.NewError(domain.CodeInternal)
@@ -141,7 +142,7 @@ func (s *Service) Submit(ctx context.Context, user *domain.User, date string, bl
 	// 旧文件：用来保留已停用字段的正文（字段停用不应让已提交的内容消失）
 	var oldDoc *Document
 	if existing != nil {
-		raw, readErr := s.Files.ReadFile(s.Files.Path(user.ID, date))
+		raw, readErr := s.Files.ReadVersion(user.ID, date, existing.Version)
 		if readErr != nil {
 			s.logger().Warn("读取旧报告正文失败，停用字段内容可能无法保留", "user_id", user.ID, "date", date, "error", readErr)
 		} else if doc, parseErr := ParseMarkdown(raw); parseErr == nil {
@@ -171,8 +172,15 @@ func (s *Service) Submit(ctx context.Context, user *domain.User, date string, bl
 	}
 
 	version := 1
+	expectedVersion := 0
 	if existing != nil {
 		version = existing.Version + 1
+		expectedVersion = existing.Version
+		// v0.1 的正文在 current 文件里；首次重提时先迁移成不可变版本文件。
+		if err := s.Files.EnsureVersionFile(user.ID, date, existing.Version); err != nil {
+			s.logger().Error("迁移旧版报告版本文件失败", "user_id", user.ID, "date", date, "error", err)
+			return nil, domain.NewError(domain.CodeInternal)
+		}
 	}
 
 	// fill_type 是首次判定的快照：之后改截止时刻配置、或重新提交，都不改写历史归类
@@ -192,35 +200,38 @@ func (s *Service) Submit(ctx context.Context, user *domain.User, date string, bl
 	}
 	content := RenderMarkdown(meta, renderFields, cleaned)
 
-	if err := s.persist(user.ID, date, existing, content); err != nil {
-		return nil, err
+	// 先写不可变版本文件，再以数据库事务提交。写文件失败时旧版本完整；
+	// 数据库提交失败时只会留下一个未被引用的新版本文件，不会破坏旧版本。
+	if err := s.Files.WriteVersion(user.ID, date, version, content); err != nil {
+		s.logger().Error("写入报告正文失败", "user_id", user.ID, "date", date, "error", err)
+		return nil, domain.NewError(domain.CodeInternal)
 	}
 
 	sum := sha256.Sum256(content)
 	saved, err := s.Store.SubmitReport(ctx, store.SubmitParams{
-		UserID:      user.ID,
-		Date:        date,
-		FillType:    meta.FillType,
-		SHA256:      hex.EncodeToString(sum[:]),
-		SubmittedAt: meta.SubmittedAt,
-		EditorID:    user.ID,
-		Source:      "web",
+		UserID:          user.ID,
+		Date:            date,
+		FillType:        meta.FillType,
+		SHA256:          hex.EncodeToString(sum[:]),
+		SubmittedAt:     meta.SubmittedAt,
+		EditorID:        user.ID,
+		Source:          "web",
+		ExpectedVersion: expectedVersion,
+		AttachmentIDs:   collectAttachmentIDs(cleaned),
 	})
 	if err != nil {
-		// 文件已写入但元数据未落库：保留文件不影响一致性（下次提交会重新覆盖），
-		// 这里只把错误记录清楚，便于运维排查。
 		s.logger().Error("写入报告元数据失败", "user_id", user.ID, "date", date, "error", err)
 		return nil, err
 	}
 
-	// 把正文里引用的附件绑到这条报告上；不再引用的解绑，留给后台清理
-	if err := s.Store.SetAttachmentReport(ctx, user.ID, saved.ID, collectAttachmentIDs(cleaned)); err != nil {
-		s.logger().Warn("绑定报告附件失败", "user_id", user.ID, "date", date, "error", err)
+	// 成功提交后移除 v0.1 旧版 current 文件；版本文件已经是唯一读取来源。
+	if err := os.Remove(s.Files.Path(user.ID, date)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.logger().Warn("清理旧版当前报告文件失败", "user_id", user.ID, "date", date, "error", err)
 	}
 
-	// 提交成功后清掉草稿（一个用户只保留一份草稿）
-	if err := s.ClearDraft(user.ID); err != nil {
-		s.logger().Warn("清理草稿失败", "user_id", user.ID, "error", err)
+	// 提交成功后清掉该日期的草稿及草稿附件保护记录。
+	if err := s.ClearDraft(ctx, user.ID, date); err != nil {
+		s.logger().Warn("清理草稿失败", "user_id", user.ID, "date", date, "error", err)
 	}
 
 	return &View{Date: date, Report: saved, Blocks: cleaned, Fields: fields}, nil
@@ -246,9 +257,22 @@ func collectAttachmentIDs(blocks map[string]string) []int64 {
 	return ids
 }
 
-// SaveDraft 保存用户的草稿：一个用户只保留一份，与日期无关。
-// 草稿不校验必填，提交时再按字段规则校验。
-func (s *Service) SaveDraft(ctx context.Context, user *domain.User, blocks map[string]string) error {
+// Draft 是按用户 + 日期隔离的未提交草稿。
+// Version 记录草稿基于的报告版本：0 表示该日期还没有正式报告；
+// 已有报告时，只有基于当前版本的草稿才会被自动恢复，避免旧草稿覆盖新报告。
+type Draft struct {
+	Blocks  map[string]string
+	Version int
+}
+
+// SaveDraft 保存某用户某日期的草稿。草稿不校验必填，提交时再按字段规则校验。
+func (s *Service) SaveDraft(ctx context.Context, user *domain.User, date string, blocks map[string]string) error {
+	if err := validateDateShape(date); err != nil {
+		return err
+	}
+	if date > s.Today() {
+		return domain.NewError(domain.CodeDateFuture)
+	}
 	fields, err := s.Store.Fields(ctx)
 	if err != nil {
 		return err
@@ -263,44 +287,151 @@ func (s *Service) SaveDraft(ctx context.Context, user *domain.User, blocks map[s
 		cleaned[f.Key] = value
 	}
 
+	baseVersion := 0
+	existing, err := s.Store.ReportByUserDate(ctx, user.ID, date)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		baseVersion = existing.Version
+	}
+
 	meta := Meta{
-		Date:        s.Today(),
+		Date:        date,
 		UserID:      user.ID,
 		Username:    user.Username,
 		DisplayName: user.DisplayName,
-		Version:     0,
+		Version:     baseVersion,
 		FillType:    "draft",
 		SubmittedAt: s.Clock.Now().UTC(),
 	}
 	content := RenderMarkdown(meta, fields, cleaned)
-	if err := s.Files.WriteFile(s.Files.DraftPath(user.ID), content); err != nil {
-		s.logger().Error("写入草稿失败", "user_id", user.ID, "error", err)
+	if err := s.Files.WriteFile(s.Files.DraftPathForDate(user.ID, date), content); err != nil {
+		s.logger().Error("写入草稿失败", "user_id", user.ID, "date", date, "error", err)
+		return domain.NewError(domain.CodeInternal)
+	}
+	if err := s.Store.SetDraftAttachments(ctx, user.ID, date, collectAttachmentIDs(cleaned)); err != nil {
+		s.logger().Error("记录草稿附件失败", "user_id", user.ID, "date", date, "error", err)
 		return domain.NewError(domain.CodeInternal)
 	}
 	return nil
 }
 
-// LoadDraft 读取用户草稿；没有草稿时返回 (nil, false, nil)。
-func (s *Service) LoadDraft(ctx context.Context, user *domain.User) (map[string]string, bool, error) {
-	raw, err := s.Files.ReadFile(s.Files.DraftPath(user.ID))
+// LoadDraft 读取某用户某日期的草稿；没有草稿时返回 (nil, false, nil)。
+// v0.1 的旧草稿按元数据里的 report_date 归属，只在该日期匹配时迁移读取。
+func (s *Service) LoadDraft(ctx context.Context, user *domain.User, date string) (*Draft, bool, error) {
+	if err := validateDateShape(date); err != nil {
+		return nil, false, err
+	}
+	path := s.Files.DraftPathForDate(user.ID, date)
+	raw, err := s.Files.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, false, err
+		}
+		legacy := s.Files.DraftPath(user.ID)
+		raw, err = s.Files.ReadFile(legacy)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		doc, parseErr := ParseMarkdown(raw)
+		if parseErr != nil {
+			return nil, false, parseErr
+		}
+		if doc.Meta["report_date"] != date {
 			return nil, false, nil
 		}
-		return nil, false, err
+		if err := s.Files.WriteFile(path, raw); err == nil {
+			_ = os.Remove(legacy)
+		}
 	}
 	doc, err := ParseMarkdown(raw)
 	if err != nil {
 		return nil, false, err
 	}
-	return doc.Blocks, true, nil
+	version := 0
+	if rawVersion := doc.Meta["version"]; rawVersion != "" {
+		if parsed, parseErr := strconv.Atoi(rawVersion); parseErr == nil && parsed > 0 {
+			version = parsed
+		}
+	}
+	return &Draft{Blocks: doc.Blocks, Version: version}, true, nil
 }
 
-// ClearDraft 删除用户草稿；不存在时视为成功。
-func (s *Service) ClearDraft(userID int64) error {
-	err := os.Remove(s.Files.DraftPath(userID))
-	if err != nil && !os.IsNotExist(err) {
+// ClearDraft 删除某用户某日期的草稿及草稿附件保护记录；不存在时视为成功。
+func (s *Service) ClearDraft(ctx context.Context, userID int64, date string) error {
+	var firstErr error
+	if err := os.Remove(s.Files.DraftPathForDate(userID, date)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		firstErr = err
+	}
+	// v0.1 旧草稿只在该日期匹配时清理，避免误删其他日期。
+	legacy := s.Files.DraftPath(userID)
+	if raw, err := s.Files.ReadFile(legacy); err == nil {
+		if doc, parseErr := ParseMarkdown(raw); parseErr == nil && doc.Meta["report_date"] == date {
+			if err := os.Remove(legacy); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	if err := s.Store.DeleteDraftAttachments(ctx, userID, date); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
+}
+
+// MigrateLegacyDrafts 在启动清理附件前把 v0.1 的按用户旧草稿迁移到
+// 按用户 + 日期的路径，并登记其中的图片引用，避免启动时孤儿清理误删图片。
+func (s *Service) MigrateLegacyDrafts(ctx context.Context) error {
+	entries, err := os.ReadDir(s.Files.draftRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		userText := strings.TrimSuffix(entry.Name(), ".md")
+		userID, err := strconv.ParseInt(userText, 10, 64)
+		if err != nil || userID <= 0 {
+			continue
+		}
+		legacyPath := filepath.Join(s.Files.draftRoot, entry.Name())
+		raw, err := s.Files.ReadFile(legacyPath)
+		if err != nil {
+			s.logger().Warn("读取旧版草稿失败", "path", legacyPath, "error", err)
+			continue
+		}
+		doc, err := ParseMarkdown(raw)
+		if err != nil {
+			s.logger().Warn("解析旧版草稿失败", "path", legacyPath, "error", err)
+			continue
+		}
+		date := doc.Meta["report_date"]
+		if validateDateShape(date) != nil {
+			s.logger().Warn("旧版草稿缺少有效日期，保留原文件", "path", legacyPath)
+			continue
+		}
+		target := s.Files.DraftPathForDate(userID, date)
+		if _, err := os.Stat(target); err == nil {
+			// 同日期已有新格式草稿，新格式优先，不覆盖。
+			continue
+		}
+		if err := s.Files.WriteFile(target, raw); err != nil {
+			s.logger().Warn("迁移旧版草稿失败", "path", legacyPath, "error", err)
+			continue
+		}
+		if err := s.Store.SetDraftAttachments(ctx, userID, date, collectAttachmentIDs(doc.Blocks)); err != nil {
+			s.logger().Warn("登记旧版草稿附件失败", "path", legacyPath, "error", err)
+		}
+		if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.logger().Warn("删除旧版草稿失败", "path", legacyPath, "error", err)
+		}
 	}
 	return nil
 }
@@ -341,24 +472,6 @@ func (s *Service) BackfillAllowed(date, today string) bool {
 		return false
 	}
 	return true
-}
-
-// persist 把正文写入文件：先归档旧版本，再原子写入新版本。
-func (s *Service) persist(userID int64, date string, existing *domain.Report, content []byte) error {
-	mainPath := s.Files.Path(userID, date)
-
-	if existing != nil {
-		if err := s.Files.Archive(mainPath, s.Files.HistoryPath(userID, date, existing.Version)); err != nil {
-			s.logger().Error("归档历史版本失败", "user_id", userID, "date", date, "error", err)
-			return domain.NewError(domain.CodeInternal)
-		}
-	}
-
-	if err := s.Files.WriteFile(mainPath, content); err != nil {
-		s.logger().Error("写入报告正文失败", "user_id", userID, "date", date, "error", err)
-		return domain.NewError(domain.CodeInternal)
-	}
-	return nil
 }
 
 func (s *Service) logger() *slog.Logger {

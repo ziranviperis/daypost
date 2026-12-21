@@ -10,6 +10,10 @@ import (
 )
 
 func (d Deps) handleUpload(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	if !user.CanSubmit() {
+		writeJSONError(w, http.StatusForbidden, domain.CodeForbidden)
+		return
+	}
 	if d.Attachments == nil {
 		writeJSONError(w, http.StatusInternalServerError, domain.CodeInternal)
 		return
@@ -71,8 +75,11 @@ func (d Deps) handleAttachment(w http.ResponseWriter, r *http.Request, user *dom
 	}
 
 	allowed := att.UserID == user.ID
-	if !allowed && user.HasPermission(domain.PermReportViewGroup) {
-		if owner, err := d.Store.UserByID(r.Context(), att.UserID); err == nil && sameGroup(user, owner) {
+	if !allowed && user.HasPermission(domain.PermReportViewGroup) && att.ReportID != nil {
+		// 教师权限由 user_roles.group_id 表示，不是 users.org_unit_id；
+		// 并且非所有者只能读取已经绑定到正式报告的图片，避免读取草稿附件。
+		if owner, err := d.Store.UserByID(r.Context(), att.UserID); err == nil && owner != nil &&
+			owner.OrgUnitID != nil && d.canManageGroup(user, *owner.OrgUnitID) {
 			allowed = true
 		}
 	}
@@ -96,12 +103,6 @@ func (d Deps) handleAttachment(w http.ResponseWriter, r *http.Request, user *dom
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
-}
-
-func sameGroup(a, b *domain.User) bool {
-	return a != nil && b != nil &&
-		a.OrgUnitID != nil && b.OrgUnitID != nil &&
-		*a.OrgUnitID == *b.OrgUnitID
 }
 
 func (d Deps) handleDebugReset(w http.ResponseWriter, r *http.Request, user *domain.User) {

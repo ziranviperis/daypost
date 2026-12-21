@@ -27,7 +27,7 @@ func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int6
 // UserBySession 按令牌哈希读取未过期会话对应的用户（含角色与权限）；无有效会话时返回 (nil, nil)。
 func (s *Store) UserBySession(ctx context.Context, tokenHash string, now time.Time) (*domain.User, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT users.id, users.username, users.display_name, users.status, users.org_unit_id
+		SELECT users.id, users.username, users.display_name, users.status, users.org_unit_id, users.must_change_password
 		FROM sessions
 		JOIN users ON users.id = sessions.user_id
 		WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND users.status = 'active'`,

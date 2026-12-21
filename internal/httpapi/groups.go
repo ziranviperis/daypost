@@ -156,9 +156,12 @@ func (d Deps) loadGroupEditData(ctx context.Context, user *domain.User, groupID 
 		return nil, err
 	}
 	groupNames := make(map[int64]string, len(groups))
+	activeGroups := make(map[int64]bool, len(groups))
 	for _, g := range groups {
 		groupNames[g.ID] = g.Name
+		activeGroups[g.ID] = true
 	}
+	canTransfer := user.HasPermission(domain.PermAdminUsers)
 
 	data := &groupEditData{
 		GroupID:          groupID,
@@ -191,6 +194,11 @@ func (d Deps) loadGroupEditData(ctx context.Context, user *domain.User, groupID 
 			groupName := ""
 			if u.OrgUnitID != nil {
 				groupName = groupNames[*u.OrgUnitID]
+			}
+			// 非管理员教师只能把尚未归组的学生加入自己的组，不能把其他组的
+			// 学生直接“拉”过来；管理员可以调整任意学生的组归属。
+			if !canTransfer && u.OrgUnitID != nil && activeGroups[*u.OrgUnitID] {
+				continue
 			}
 			data.AvailableMembers = append(data.AvailableMembers, memberRow{
 				UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
@@ -400,6 +408,22 @@ func (d Deps) handleGroupAddMember(w http.ResponseWriter, r *http.Request, user 
 		targets = append(targets, target)
 	}
 	for _, target := range targets {
+		if target.Status != domain.UserActive || !target.HasRole(domain.RoleStudent) {
+			d.renderGroups(w, r, user, "只能把启用中的学生加入组", http.StatusBadRequest)
+			return
+		}
+		if !user.HasPermission(domain.PermAdminUsers) && target.OrgUnitID != nil {
+			currentGroup, err := d.Store.GroupByID(r.Context(), *target.OrgUnitID)
+			if err != nil {
+				d.Logger.Error("读取学生当前组失败", "user_id", target.ID, "error", err)
+				d.renderGroups(w, r, user, "读取学生所属组失败", http.StatusInternalServerError)
+				return
+			}
+			if currentGroup != nil && currentGroup.ID != groupID {
+				d.renderGroups(w, r, user, "该学生已在其他组，请联系管理员调整", http.StatusBadRequest)
+				return
+			}
+		}
 		if err := d.Store.AddGroupMember(r.Context(), groupID, target.ID); err != nil {
 			d.Logger.Error("添加组成员失败", "error", err)
 			d.renderGroups(w, r, user, "添加成员失败", http.StatusInternalServerError)
@@ -438,9 +462,14 @@ func (d Deps) handleGroupAddTeacher(w http.ResponseWriter, r *http.Request, user
 		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
 		return
 	}
-	if _, err := d.Store.GroupByID(r.Context(), groupID); err != nil {
+	group, err := d.Store.GroupByID(r.Context(), groupID)
+	if err != nil {
 		d.Logger.Error("读取组失败", "error", err)
 		d.renderGroups(w, r, user, "读取组失败", http.StatusInternalServerError)
+		return
+	}
+	if group == nil {
+		d.renderErrorPage(w, http.StatusNotFound, "组不存在")
 		return
 	}
 	if err := r.ParseForm(); err != nil {

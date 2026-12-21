@@ -61,6 +61,20 @@ func TestVerifyRejectsMalformedHash(t *testing.T) {
 	}
 }
 
+func TestValidatePasswordPolicy(t *testing.T) {
+	for _, password := range []string{"", "short", "1234567"} {
+		if err := auth.ValidatePassword(password); err == nil {
+			t.Errorf("短密码 %q 应被拒绝", password)
+		}
+	}
+	if err := auth.ValidatePassword("12345678"); err != nil {
+		t.Errorf("8 字符密码应通过: %v", err)
+	}
+	if err := auth.ValidatePassword(string(make([]rune, auth.MaxPasswordLength+1))); err == nil {
+		t.Error("超过最大长度的密码应被拒绝")
+	}
+}
+
 func TestTokenHashIsStable(t *testing.T) {
 	if auth.HashToken("abc") != auth.HashToken("abc") {
 		t.Fatal("同一令牌的摘要应稳定")

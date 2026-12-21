@@ -7,12 +7,33 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
 
 // Algorithm 是写入 users.password_algo 的算法标识。
 const Algorithm = "argon2id"
+
+const (
+	// MinPasswordLength 是所有设置/生成初始口令入口共用的最小长度。
+	MinPasswordLength = 8
+	// MaxPasswordLength 防止超长输入放大 argon2 的内存与 CPU 开销。
+	MaxPasswordLength = 128
+)
+
+// ValidatePassword 校验新口令是否满足统一策略。登录校验不调用它，
+// 以免历史短口令账号在升级后无法登录。
+func ValidatePassword(password string) error {
+	n := utf8.RuneCountInString(password)
+	if n < MinPasswordLength {
+		return fmt.Errorf("密码至少需要 %d 个字符", MinPasswordLength)
+	}
+	if n > MaxPasswordLength {
+		return fmt.Errorf("密码不能超过 %d 个字符", MaxPasswordLength)
+	}
+	return nil
+}
 
 // Hasher 使用 argon2id 计算与校验口令哈希。
 //

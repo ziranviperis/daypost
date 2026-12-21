@@ -89,14 +89,29 @@ func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
 		t.Errorf("新学生应属于 A 组，实际 %+v", alice.OrgUnitID)
 	}
 
-	// 新用户可以用创建的密码登录
+	// 新用户可以用创建的密码登录，但首次登录必须先修改初始密码
 	aliceClient := h.client(t)
 	response, _ = h.postForm(t, aliceClient, "/login", url.Values{
 		"username": {"alice"},
 		"password": {"alice-pass-1"},
 	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/settings?force=1" {
+		t.Fatalf("新用户首次登录应跳转强制改密页，实际 %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	response, _ = h.postForm(t, aliceClient, "/settings/password", url.Values{
+		"current": {"alice-pass-1"},
+		"new":     {"alice-pass-2"},
+		"confirm": {"alice-pass-2"},
+	})
 	if response.StatusCode != http.StatusSeeOther {
-		t.Fatalf("新用户应能登录，实际 %d", response.StatusCode)
+		t.Fatalf("首次改密应成功，实际 %d", response.StatusCode)
+	}
+	response, _ = h.postForm(t, aliceClient, "/login", url.Values{
+		"username": {"alice"},
+		"password": {"alice-pass-2"},
+	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/" {
+		t.Fatalf("改密后应能正常登录，实际 %d %q", response.StatusCode, response.Header.Get("Location"))
 	}
 
 	// 编辑资料、授予管理员身份（不在这里修改密码）
@@ -137,7 +152,7 @@ func TestMemberCreateUpdateDisableAndDelete(t *testing.T) {
 	disabledClient := h.client(t)
 	response, _ = h.postForm(t, disabledClient, "/login", url.Values{
 		"username": {"alice"},
-		"password": {"alice-pass-1"},
+		"password": {"alice-pass-2"},
 	})
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Errorf("禁用用户不应能登录，实际 %d", response.StatusCode)
@@ -217,6 +232,69 @@ func TestTeacherCanBeCreatedWithMultipleGroups(t *testing.T) {
 	groups, _ = h.store.GroupsForUser(ctx, updated)
 	if len(groups) != 2 {
 		t.Errorf("编辑教师后不应丢失已有的多个组，实际 %+v", groups)
+	}
+}
+
+func TestMemberCreateRejectsWeakPassword(t *testing.T) {
+	h := newHarness(t)
+	admin := createAdminClient(t, h)
+	response, body := h.postForm(t, admin, "/members", url.Values{
+		"username": {"weakuser"},
+		"password": {"short"},
+		"role":     {domain.RoleStudent},
+	})
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("弱密码创建应返回 400，实际 %d", response.StatusCode)
+	}
+	if !strings.Contains(body, "至少需要 8 个字符") {
+		t.Error("应显示统一密码策略错误")
+	}
+	if u, _ := h.store.FindUserByUsername(context.Background(), "weakuser"); u != nil {
+		t.Error("弱密码用户不应被创建")
+	}
+}
+
+func TestScopedTeacherCannotAddOtherGroupOrNonStudent(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	groupA := h.createGroup(t, "A 组")
+	groupB := h.createGroup(t, "B 组")
+	_ = createTestUser(t, h, "scoped_teacher", "A 组教师", domain.RoleTeacher, &groupA)
+	otherStudentID := createTestUser(t, h, "other_student", "B 组学生", domain.RoleStudent, &groupB)
+	otherTeacherID := createTestUser(t, h, "other_teacher", "B 组教师", domain.RoleTeacher, &groupB)
+	ungroupedID := createTestUser(t, h, "ungrouped_student", "未分组学生", domain.RoleStudent, nil)
+
+	client := h.client(t)
+	h.login(t, client, "scoped_teacher")
+
+	response, _ := h.postForm(t, client, fmt.Sprintf("/groups/%d/members", groupA), url.Values{
+		"username": {"other_student"},
+	})
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("教师不应能把其他组学生拉入本组，实际 %d", response.StatusCode)
+	}
+	if u, _ := h.store.UserByID(ctx, otherStudentID); u.OrgUnitID == nil || *u.OrgUnitID != groupB {
+		t.Errorf("其他组学生归属不应改变: %+v", u.OrgUnitID)
+	}
+
+	response, _ = h.postForm(t, client, fmt.Sprintf("/groups/%d/members", groupA), url.Values{
+		"username": {"other_teacher"},
+	})
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("教师不应能把教师账号加入学生组，实际 %d", response.StatusCode)
+	}
+	if u, _ := h.store.UserByID(ctx, otherTeacherID); u.OrgUnitID != nil {
+		t.Errorf("教师账号不应获得学生组归属: %+v", u.OrgUnitID)
+	}
+
+	response, _ = h.postForm(t, client, fmt.Sprintf("/groups/%d/members", groupA), url.Values{
+		"username": {"ungrouped_student"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("教师应能接收未分组学生，实际 %d", response.StatusCode)
+	}
+	if u, _ := h.store.UserByID(ctx, ungroupedID); u.OrgUnitID == nil || *u.OrgUnitID != groupA {
+		t.Errorf("未分组学生应进入 A 组: %+v", u.OrgUnitID)
 	}
 }
 
@@ -428,6 +506,7 @@ func TestMemberImportExcel(t *testing.T) {
 		{"imp1", "导入一", "imp-pass-1", "A 组"},
 		{"imp2", "导入二", "", "B 组"},
 		{"imp3", "导入三", "imp-pass-3", ""},
+		{"weak", "弱密码", "short", "A 组"},
 		{"stu1", "重复", "x", "A 组"},
 		{"imp4", "坏组", "x", "不存在组"},
 	})
@@ -463,12 +542,12 @@ func TestMemberImportExcel(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("导入应返回 200，实际 %d", response.StatusCode)
 	}
-	for _, want := range []string{"导入完成", "成功 3 人", "失败 2 行", "imp1", "imp2", "imp3"} {
+	for _, want := range []string{"导入完成", "成功 3 人", "失败 3 行", "imp1", "imp2", "imp3"} {
 		if !strings.Contains(htmlBody, want) {
 			t.Errorf("导入结果页应包含 %q", want)
 		}
 	}
-	for _, want := range []string{"已存在", "不存在组"} {
+	for _, want := range []string{"已存在", "不存在组", "至少需要 8 个字符"} {
 		if !strings.Contains(htmlBody, want) {
 			t.Errorf("导入失败明细应包含 %q", want)
 		}

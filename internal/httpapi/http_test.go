@@ -45,10 +45,11 @@ func testLogger() *slog.Logger {
 }
 
 type harness struct {
-	server  *httptest.Server
-	store   *store.Store
-	db      *sql.DB
-	dataDir string
+	server      *httptest.Server
+	store       *store.Store
+	db          *sql.DB
+	dataDir     string
+	attachments *report.AttachmentService
 }
 
 func newHarness(t *testing.T) *harness {
@@ -135,7 +136,7 @@ func newHarness(t *testing.T) *harness {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	return &harness{server: server, store: st, db: db, dataDir: dataDir}
+	return &harness{server: server, store: st, db: db, dataDir: dataDir, attachments: attachments}
 }
 
 func (h *harness) client(t *testing.T) *http.Client {
@@ -199,6 +200,57 @@ func validForm() url.Values {
 		"blocks.issue":   {"pandas 日期转换没掌握"},
 		"blocks.reflect": {"进度有点慢"},
 	}
+}
+
+func testPNG() []byte {
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+	if err != nil {
+		panic(err)
+	}
+	return png
+}
+
+func uploadPNG(t *testing.T, h *harness, client *http.Client) string {
+	t.Helper()
+	var buf strings.Builder
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", "shot.png")
+	if err != nil {
+		t.Fatalf("构造表单失败: %v", err)
+	}
+	if _, err := part.Write(testPNG()); err != nil {
+		t.Fatalf("写入图片失败: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("关闭表单失败: %v", err)
+	}
+
+	request, err := http.NewRequest(http.MethodPost, h.server.URL+"/upload", strings.NewReader(buf.String()))
+	if err != nil {
+		t.Fatalf("构造上传请求失败: %v", err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("X-Requested-With", "daypost")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("上传失败: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("上传应成功，实际 %d: %s", response.StatusCode, body)
+	}
+	var payload struct {
+		URL  string `json:"url"`
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("解析上传响应失败: %v", err)
+	}
+	if payload.URL == "" || payload.Name != "shot.png" {
+		t.Fatalf("上传响应异常: %+v", payload)
+	}
+	return payload.URL
 }
 
 func TestUnauthenticatedRedirectsToLogin(t *testing.T) {
@@ -341,12 +393,12 @@ func TestLogoutClearsSession(t *testing.T) {
 	}
 }
 
-func TestDraftSavedForAnyDateAndClearedOnSubmit(t *testing.T) {
+func TestDraftSavedForDateAndClearedOnSubmit(t *testing.T) {
 	h := newHarness(t)
 	client := h.client(t)
 	h.login(t, client, "stu1")
 
-	draftBody := `{"blocks":{"plan":"草稿计划","content":"草稿内容","issue":"草稿问题","reflect":"草稿反思"}}`
+	draftBody := `{"date":"2026-12-08","blocks":{"plan":"草稿计划","content":"草稿内容","issue":"草稿问题","reflect":"草稿反思"}}`
 	request, err := http.NewRequest(http.MethodPost, h.server.URL+"/draft", strings.NewReader(draftBody))
 	if err != nil {
 		t.Fatalf("构造请求失败: %v", err)
@@ -362,22 +414,27 @@ func TestDraftSavedForAnyDateAndClearedOnSubmit(t *testing.T) {
 		t.Fatalf("保存草稿应返回 200，实际 %d", response.StatusCode)
 	}
 
-	// 草稿不分日期：打开哪一天都能看到同一份草稿
-	for _, date := range []string{"2026-12-08", "2026-12-05"} {
-		_, body := h.get(t, client, "/report/"+date)
-		if !strings.Contains(body, "草稿计划") || !strings.Contains(body, "草稿反思") {
-			t.Errorf("打开 %s 时应回填草稿", date)
-		}
+	_, body := h.get(t, client, "/report/2026-12-08")
+	if !strings.Contains(body, "草稿计划") || !strings.Contains(body, "草稿反思") {
+		t.Error("打开草稿所属日期时应回填草稿")
+	}
+	_, other := h.get(t, client, "/report/2026-12-05")
+	if strings.Contains(other, "草稿计划") {
+		t.Error("草稿不应出现在其他日期")
 	}
 
-	// 提交后草稿被清掉
-	response, body := h.postForm(t, client, "/report/2026-12-08", validForm())
+	// 提交后对应日期的草稿被清掉
+	response, body = h.postForm(t, client, "/report/2026-12-08", validForm())
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("提交应跳转，实际 %d: %s", response.StatusCode, body)
 	}
-	_, page := h.get(t, client, "/report/2026-12-05")
+	_, page := h.get(t, client, "/report/2026-12-08")
 	if strings.Contains(page, "草稿计划") {
 		t.Error("提交后草稿应被清除")
+	}
+	_, otherPage := h.get(t, client, "/report/2026-12-05")
+	if strings.Contains(otherPage, "草稿计划") {
+		t.Error("提交后其他日期不应出现草稿")
 	}
 }
 
@@ -667,6 +724,191 @@ func TestUploadImageAndFetchIt(t *testing.T) {
 	}
 	if len(body) == 0 {
 		t.Error("图片内容为空")
+	}
+}
+
+func TestTeacherCanViewSubmittedStudentImage(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	groupID := h.createGroup(t, "A 组")
+	student, err := h.store.FindUserByUsername(ctx, "stu1")
+	if err != nil || student == nil {
+		t.Fatalf("读取学生失败: %v", err)
+	}
+	if err := h.store.AddGroupMember(ctx, groupID, student.ID); err != nil {
+		t.Fatalf("加入组失败: %v", err)
+	}
+
+	studentClient := h.client(t)
+	h.login(t, studentClient, "stu1")
+	teacherClient := h.client(t)
+	h.login(t, teacherClient, "teacher1")
+
+	imageURL := uploadPNG(t, h, studentClient)
+
+	// 尚未提交时，教师不能读取学生草稿里的图片。
+	response, _ := h.get(t, teacherClient, imageURL)
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("提交前教师读取学生草稿图片应 403，实际 %d", response.StatusCode)
+	}
+
+	form := validForm()
+	form.Set("blocks.content", form.Get("blocks.content")+"\n\n![截图]("+imageURL+")")
+	response, body := h.postForm(t, studentClient, "/report/2026-12-08", form)
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("学生提交含图报告失败: %d %s", response.StatusCode, body)
+	}
+
+	response, body = h.get(t, teacherClient, imageURL)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("提交后教师应能读取图片，实际 %d %s", response.StatusCode, body)
+	}
+	if response.Header.Get("Content-Type") != "image/png" {
+		t.Errorf("图片 Content-Type = %q", response.Header.Get("Content-Type"))
+	}
+}
+
+func TestLogoutRevokesRememberedAccounts(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+	h.login(t, client, "teacher1")
+
+	base, err := url.Parse(h.server.URL)
+	if err != nil {
+		t.Fatalf("解析测试地址失败: %v", err)
+	}
+	tokens := map[string]bool{}
+	var accountsCookie string
+	for _, c := range client.Jar.Cookies(base) {
+		switch c.Name {
+		case auth.CookieName:
+			tokens[c.Value] = true
+		case "daypost_accounts":
+			accountsCookie = c.Value
+		}
+	}
+	if accountsCookie == "" {
+		t.Fatal("登录两个账号后应存在快捷切换 Cookie")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(accountsCookie)
+	if err != nil {
+		t.Fatalf("解析快捷切换 Cookie 失败: %v", err)
+	}
+	var accounts []struct {
+		U string `json:"u"`
+		T string `json:"t"`
+	}
+	if err := json.Unmarshal(raw, &accounts); err != nil {
+		t.Fatalf("解析快捷切换令牌失败: %v", err)
+	}
+	for _, acc := range accounts {
+		tokens[acc.T] = true
+	}
+
+	response, _ := h.postForm(t, client, "/logout", url.Values{})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("退出应跳转，实际 %d", response.StatusCode)
+	}
+	for _, c := range client.Jar.Cookies(base) {
+		if c.Name == auth.CookieName || c.Name == "daypost_accounts" {
+			t.Errorf("退出后不应保留 Cookie %s", c.Name)
+		}
+	}
+
+	for token := range tokens {
+		other := h.client(t)
+		other.Jar.SetCookies(base, []*http.Cookie{{Name: auth.CookieName, Value: token, Path: "/"}})
+		response, _ := h.get(t, other, "/")
+		if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/login" {
+			t.Errorf("退出后旧会话令牌仍可用: status=%d location=%q", response.StatusCode, response.Header.Get("Location"))
+		}
+	}
+}
+
+func TestMustChangePasswordGate(t *testing.T) {
+	h := newHarness(t)
+	hasher := auth.NewHasher()
+	hash, err := hasher.Hash("initial-pass-123")
+	if err != nil {
+		t.Fatalf("计算口令哈希失败: %v", err)
+	}
+	if _, err := h.store.CreateUser(context.Background(), store.CreateUserParams{
+		Username:           "newstudent",
+		DisplayName:        "新学生",
+		PasswordHash:       hash,
+		PasswordAlgo:       auth.Algorithm,
+		RoleCode:           domain.RoleStudent,
+		MustChangePassword: true,
+	}); err != nil {
+		t.Fatalf("创建用户失败: %v", err)
+	}
+
+	client := h.client(t)
+	response, _ := h.postForm(t, client, "/login", url.Values{
+		"username": {"newstudent"},
+		"password": {"initial-pass-123"},
+	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/settings?force=1" {
+		t.Fatalf("首次登录应跳强制改密页，实际 %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	response, _ = h.get(t, client, "/")
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/settings?force=1" {
+		t.Fatalf("未改密访问首页应被拦截，实际 %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	response, body := h.get(t, client, "/settings?force=1")
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "首次登录必须修改初始密码") {
+		t.Fatalf("设置页应显示强制改密提示，实际 %d", response.StatusCode)
+	}
+	response, _ = h.postForm(t, client, "/settings/password", url.Values{
+		"current": {"initial-pass-123"},
+		"new":     {"brand-new-pass-456"},
+		"confirm": {"brand-new-pass-456"},
+	})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("修改密码失败: %d", response.StatusCode)
+	}
+	response, _ = h.postForm(t, client, "/login", url.Values{
+		"username": {"newstudent"},
+		"password": {"brand-new-pass-456"},
+	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/" {
+		t.Fatalf("改密后应正常登录，实际 %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	response, _ = h.get(t, client, "/")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("改密后首页应可访问，实际 %d", response.StatusCode)
+	}
+}
+
+func TestDiscardDraft(t *testing.T) {
+	h := newHarness(t)
+	client := h.client(t)
+	h.login(t, client, "stu1")
+
+	draftBody := `{"date":"2026-12-08","blocks":{"plan":"待丢弃草稿","content":"草稿内容"}}`
+	request, err := http.NewRequest(http.MethodPost, h.server.URL+"/draft", strings.NewReader(draftBody))
+	if err != nil {
+		t.Fatalf("构造请求失败: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Requested-With", "daypost")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("保存草稿失败: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("保存草稿应成功，实际 %d", response.StatusCode)
+	}
+
+	response, _ = h.postForm(t, client, "/draft/delete", url.Values{"date": {"2026-12-08"}})
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("丢弃草稿应跳转，实际 %d", response.StatusCode)
+	}
+	_, page := h.get(t, client, "/report/2026-12-08")
+	if strings.Contains(page, "待丢弃草稿") {
+		t.Error("丢弃后不应再回填草稿")
 	}
 }
 

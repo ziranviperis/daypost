@@ -12,7 +12,11 @@
   </header>
   <div class="card-body">
     {{if .Error}}<p class="form-error">{{.Error}}</p>{{end}}
-    <form id="report-form" method="post" action="/report/{{.Date}}" autocomplete="off">
+    {{if .DraftRestored}}
+    <form id="discard-draft-form" method="post" action="/draft/delete" hidden><input type="hidden" name="date" value="{{.Date}}"></form>
+    <p class="form-hint">已恢复该日期的未提交草稿。 <button class="link-btn danger-btn" type="submit" form="discard-draft-form">丢弃草稿</button></p>
+    {{end}}
+    <form id="report-form" method="post" action="/report/{{.Date}}" autocomplete="off" data-date="{{.Date}}">
       {{range .Fields}}
       <div class="row">
         <label for="field-{{.Key}}">{{.Label}}{{if .Required}}<span class="req" aria-hidden="true">*</span>{{end}}</label>

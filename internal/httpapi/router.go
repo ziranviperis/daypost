@@ -32,6 +32,9 @@ type Deps struct {
 	Debug        bool
 	SecureCookie bool
 	TrustProxy   bool
+	// TrustedProxies 是允许提供 X-Forwarded-For 的代理地址（IP/CIDR）。
+	TrustedProxies []string
+	trustedNets    []*net.IPNet
 	// AdminUser 是初始超级管理员账号的用户名，用于在成员管理中区分并保护它。
 	AdminUser string
 	// Scores 是 agent 评审的接入点，目前为 nil；接入后热力图按分数分档。
@@ -43,6 +46,7 @@ type Deps struct {
 // NewRouter 组装全部路由。
 func NewRouter(d Deps) http.Handler {
 	d.loginLimit = newLoginLimiter()
+	d.trustedNets = parseTrustedNets(d.TrustedProxies)
 	mux := http.NewServeMux()
 
 	// 公开
@@ -57,6 +61,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("GET /report/{date}", d.page(d.handleReportPage))
 	mux.HandleFunc("POST /report/{date}", d.page(d.handleSubmit))
 	mux.HandleFunc("POST /draft", d.api(d.handleSaveDraft))
+	mux.HandleFunc("POST /draft/delete", d.page(d.handleDiscardDraft))
 
 	// 教师/管理员：组与报告查看
 	mux.HandleFunc("GET /groups", d.page(d.handleGroupsPage))
@@ -125,7 +130,25 @@ func (d Deps) page(next pageHandler) http.HandlerFunc {
 			d.renderErrorPage(w, http.StatusForbidden, "请求来源校验失败，请刷新页面后重试")
 			return
 		}
+		if user.MustChangePassword && !mustChangeAllowedPath(r.URL.Path) {
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				http.Redirect(w, r, "/settings?force=1", http.StatusSeeOther)
+			} else {
+				d.renderErrorPage(w, http.StatusForbidden, "请先修改初始密码")
+			}
+			return
+		}
 		next(w, r, user)
+	}
+}
+
+// mustChangeAllowedPath 是强制改密期间唯一允许访问的页面集合。
+func mustChangeAllowedPath(path string) bool {
+	switch path {
+	case "/settings", "/settings/password", "/logout":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -144,6 +167,10 @@ func (d Deps) api(next pageHandler) http.HandlerFunc {
 		}
 		if r.Method != http.MethodGet && r.Header.Get("X-Requested-With") != "daypost" {
 			writeJSONError(w, http.StatusForbidden, domain.CodeCSRFFailed)
+			return
+		}
+		if user.MustChangePassword {
+			writeJSONError(w, http.StatusForbidden, domain.CodeForbidden)
 			return
 		}
 		next(w, r, user)
@@ -225,6 +252,10 @@ func (s *statusRecorder) WriteHeader(status int) {
 	s.ResponseWriter.WriteHeader(status)
 }
 
+// Unwrap 让 http.NewResponseController 能拿到底层 ResponseWriter，
+// 批量导入等长任务可单独延长写超时。
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 func (d Deps) setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.CookieName,
@@ -251,22 +282,84 @@ func (d Deps) clearSessionCookie(w http.ResponseWriter) {
 }
 
 // clientIP 返回客户端 IP。
-// 只有显式打开 DAYPOST_TRUST_PROXY 时才读取 X-Forwarded-For（反向代理部署），
-// 否则使用连接地址，避免客户端伪造审计与限速用的 IP。
+// 只有显式打开 DAYPOST_TRUST_PROXY 且直连地址属于 DAYPOST_TRUSTED_PROXIES 时
+// 才读取 X-Forwarded-For；从右往左跳过可信代理，避免客户端伪造审计与限速用的 IP。
 func (d Deps) clientIP(r *http.Request) string {
-	if d.TrustProxy {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			if first, _, ok := strings.Cut(forwarded, ","); ok {
-				return strings.TrimSpace(first)
-			}
-			return strings.TrimSpace(forwarded)
+	remote := hostOnly(r.RemoteAddr)
+	if !d.TrustProxy || !d.isTrustedProxy(remote) {
+		return remote
+	}
+	forwarded := r.Header.Get("X-Forwarded-For")
+	if forwarded == "" {
+		return remote
+	}
+	parts := strings.Split(forwarded, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		ip := normalizeIP(parts[i])
+		if ip == "" {
+			continue
+		}
+		if !d.isTrustedProxy(ip) {
+			return ip
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return remote
+}
+
+func hostOnly(address string) string {
+	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		return r.RemoteAddr
+		return strings.Trim(address, "[]")
 	}
 	return host
+}
+
+func normalizeIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.Trim(raw, "[]")
+	ip := net.ParseIP(raw)
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
+}
+
+func parseTrustedNets(entries []string) []*net.IPNet {
+	nets := make([]*net.IPNet, 0, len(entries))
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if ip := net.ParseIP(entry); ip != nil {
+			if ip4 := ip.To4(); ip4 != nil {
+				nets = append(nets, &net.IPNet{IP: ip4, Mask: net.CIDRMask(32, 32)})
+			} else {
+				nets = append(nets, &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)})
+			}
+			continue
+		}
+		if _, network, err := net.ParseCIDR(entry); err == nil {
+			nets = append(nets, network)
+		}
+	}
+	return nets
+}
+
+func (d Deps) isTrustedProxy(ipText string) bool {
+	ip := net.ParseIP(ipText)
+	if ip == nil {
+		return false
+	}
+	for _, network := range d.trustedNets {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // staticCache 为静态资源设置可协商缓存。

@@ -36,6 +36,16 @@ func (s *Store) CreateAttachment(ctx context.Context, a Attachment) (int64, erro
 	return result.LastInsertId()
 }
 
+// AttachmentUsageForUser 返回某用户所有附件记录的总字节数（用于上传配额）。
+func (s *Store) AttachmentUsageForUser(ctx context.Context, userID int64) (int64, error) {
+	var total int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(size), 0) FROM attachments WHERE user_id = ?`, userID).Scan(&total); err != nil {
+		return 0, fmt.Errorf("读取用户附件用量失败: %w", err)
+	}
+	return total, nil
+}
+
 // AttachmentByID 读取附件元数据；不存在时返回 (nil, nil)。
 func (s *Store) AttachmentByID(ctx context.Context, id int64) (*Attachment, error) {
 	row := s.db.QueryRowContext(ctx, `
@@ -60,55 +70,17 @@ func (s *Store) AttachmentByID(ctx context.Context, id int64) (*Attachment, erro
 	return &a, nil
 }
 
-// SetAttachmentReport 把该用户被引用的附件绑定到报告；
-// 这条报告名下不再被引用的附件解绑（report_id 置 NULL），留给后台清理。
-func (s *Store) SetAttachmentReport(ctx context.Context, userID, reportID int64, ids []int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("开启事务失败: %w", err)
-	}
-	defer tx.Rollback()
-
-	if len(ids) > 0 {
-		placeholders := make([]string, len(ids))
-		args := make([]any, 0, len(ids)+2)
-		args = append(args, reportID, userID)
-		for i, id := range ids {
-			placeholders[i] = "?"
-			args = append(args, id)
-		}
-		query := `UPDATE attachments SET report_id = ? WHERE user_id = ? AND id IN (` + strings.Join(placeholders, ",") + `)`
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("绑定附件失败: %w", err)
-		}
-
-		unbindArgs := make([]any, 0, len(ids)+2)
-		unbindArgs = append(unbindArgs, userID, reportID)
-		for _, id := range ids {
-			unbindArgs = append(unbindArgs, id)
-		}
-		unbind := `UPDATE attachments SET report_id = NULL WHERE user_id = ? AND report_id = ? AND id NOT IN (` + strings.Join(placeholders, ",") + `)`
-		if _, err := tx.ExecContext(ctx, unbind, unbindArgs...); err != nil {
-			return fmt.Errorf("解绑附件失败: %w", err)
-		}
-	} else if _, err := tx.ExecContext(ctx,
-		`UPDATE attachments SET report_id = NULL WHERE user_id = ? AND report_id = ?`, userID, reportID); err != nil {
-		return fmt.Errorf("解绑附件失败: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交事务失败: %w", err)
-	}
-	return nil
-}
-
-// ListOrphanAttachments 返回未绑定到报告、且创建时间早于 before 的附件（孤儿附件）。
+// ListOrphanAttachments 返回未绑定到报告、未被草稿引用、且创建时间早于 before 的附件（孤儿附件）。
 func (s *Store) ListOrphanAttachments(ctx context.Context, before time.Time) ([]Attachment, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, user_id, report_id, field_key, filename, mime, size, sha256, storage_path, created_at
-		FROM attachments
-		WHERE report_id IS NULL AND created_at < ?
-		ORDER BY id`, before.UTC().Format(time.RFC3339))
+		SELECT a.id, a.user_id, a.report_id, a.field_key, a.filename, a.mime, a.size, a.sha256, a.storage_path, a.created_at
+		FROM attachments a
+		WHERE a.report_id IS NULL
+		  AND a.created_at < ?
+		  AND NOT EXISTS (
+			SELECT 1 FROM draft_attachments d WHERE d.attachment_id = a.id
+		  )
+		ORDER BY a.id`, before.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, fmt.Errorf("读取孤儿附件失败: %w", err)
 	}
@@ -139,6 +111,47 @@ func (s *Store) ListOrphanAttachments(ctx context.Context, before time.Time) ([]
 func (s *Store) DeleteAttachment(ctx context.Context, id int64) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM attachments WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("删除附件失败: %w", err)
+	}
+	return nil
+}
+
+// SetDraftAttachments 替换某用户某日期草稿所引用的附件集合。
+func (s *Store) SetDraftAttachments(ctx context.Context, userID int64, date string, ids []int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开启草稿附件事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM draft_attachments WHERE user_id = ? AND report_date = ?`, userID, date); err != nil {
+		return fmt.Errorf("清理草稿附件失败: %w", err)
+	}
+	if len(ids) > 0 {
+		placeholders := make([]string, len(ids))
+		args := make([]any, 0, len(ids)+3)
+		args = append(args, userID, date, userID)
+		for i, id := range ids {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query := `INSERT OR IGNORE INTO draft_attachments (user_id, report_date, attachment_id)
+			SELECT ?, ?, id FROM attachments WHERE user_id = ? AND id IN (` + strings.Join(placeholders, ",") + `)`
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("绑定草稿附件失败: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交草稿附件失败: %w", err)
+	}
+	return nil
+}
+
+// DeleteDraftAttachments 清除某用户某日期草稿的附件引用。
+func (s *Store) DeleteDraftAttachments(ctx context.Context, userID int64, date string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM draft_attachments WHERE user_id = ? AND report_date = ?`, userID, date); err != nil {
+		return fmt.Errorf("清理草稿附件失败: %w", err)
 	}
 	return nil
 }

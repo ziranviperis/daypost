@@ -98,7 +98,7 @@ func (s *Store) GroupsForUser(ctx context.Context, user *domain.User) ([]Group, 
 // GroupMembers 返回组内的学生成员（users.org_unit_id 指向该组）。
 func (s *Store) GroupMembers(ctx context.Context, groupID int64) ([]domain.User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, username, display_name, status, org_unit_id
+		SELECT id, username, display_name, status, org_unit_id, must_change_password
 		FROM users
 		WHERE org_unit_id = ? AND status = 'active'
 		ORDER BY username`, groupID)
@@ -148,7 +148,7 @@ func (s *Store) RemoveGroupMember(ctx context.Context, groupID, userID int64) er
 // GroupTeachers 返回某组的教师（user_roles 里 role_code = teacher 且 group_id = 该组）。
 func (s *Store) GroupTeachers(ctx context.Context, groupID int64) ([]domain.User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.status, u.org_unit_id
+		SELECT u.id, u.username, u.display_name, u.status, u.org_unit_id, u.must_change_password
 		FROM user_roles ur
 		JOIN users u ON u.id = ur.user_id
 		WHERE ur.role_code = ? AND ur.group_id = ?

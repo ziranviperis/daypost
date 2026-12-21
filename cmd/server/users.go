@@ -92,6 +92,8 @@ func userAdd(ctx context.Context, st *store.Store, hasher *auth.Hasher, args []s
 		}
 		secret = generatedSecret
 		generated = true
+	} else if err := auth.ValidatePassword(secret); err != nil {
+		return fmt.Errorf("口令不符合策略: %w", err)
 	}
 
 	hash, err := hasher.Hash(secret)
@@ -113,12 +115,13 @@ func userAdd(ctx context.Context, st *store.Store, hasher *auth.Hasher, args []s
 	}
 
 	id, err := st.CreateUser(ctx, store.CreateUserParams{
-		Username:     strings.TrimSpace(*username),
-		DisplayName:  *displayName,
-		PasswordHash: hash,
-		PasswordAlgo: auth.Algorithm,
-		RoleCode:     *role,
-		OrgUnitID:    orgUnit,
+		Username:           strings.TrimSpace(*username),
+		DisplayName:        *displayName,
+		PasswordHash:       hash,
+		PasswordAlgo:       auth.Algorithm,
+		RoleCode:           *role,
+		OrgUnitID:          orgUnit,
+		MustChangePassword: true,
 	})
 	if err != nil {
 		return fmt.Errorf("创建账号失败（账号可能已存在）: %w", err)
@@ -181,13 +184,15 @@ func userPasswd(ctx context.Context, st *store.Store, hasher *auth.Hasher, args 
 		}
 		secret = generatedSecret
 		generated = true
+	} else if err := auth.ValidatePassword(secret); err != nil {
+		return fmt.Errorf("口令不符合策略: %w", err)
 	}
 
 	hash, err := hasher.Hash(secret)
 	if err != nil {
 		return err
 	}
-	if err := st.UpdatePassword(ctx, record.User.ID, hash, auth.Algorithm); err != nil {
+	if err := st.UpdatePassword(ctx, record.User.ID, hash, auth.Algorithm, true); err != nil {
 		return err
 	}
 	// 改口令后强制重新登录

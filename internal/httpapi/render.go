@@ -28,11 +28,13 @@ func (d Deps) base(r *http.Request, user *domain.User, title, active string) bas
 	if user != nil {
 		b.User = user
 		b.Avatar = webui.AvatarSVG(user.Username)
-		b.CanManageGroups = user.HasPermission(domain.PermReportViewGroup)
-		b.CanManageMembers = user.HasPermission(domain.PermAdminUsers)
-		for _, acc := range d.readSwitchAccounts(r) {
-			if acc.Username != "" && acc.Username != user.Username {
-				b.SwitchAccounts = append(b.SwitchAccounts, acc.Username)
+		b.CanManageGroups = !user.MustChangePassword && user.HasPermission(domain.PermReportViewGroup)
+		b.CanManageMembers = !user.MustChangePassword && user.HasPermission(domain.PermAdminUsers)
+		if !user.MustChangePassword {
+			for _, acc := range d.readSwitchAccounts(r) {
+				if acc.Username != "" && acc.Username != user.Username {
+					b.SwitchAccounts = append(b.SwitchAccounts, acc.Username)
+				}
 			}
 		}
 	}

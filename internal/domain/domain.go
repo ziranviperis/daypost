@@ -76,13 +76,14 @@ type RoleAssignment struct {
 
 // User 是登录态的用户投影，不含密码材料。
 type User struct {
-	ID          int64
-	Username    string
-	DisplayName string
-	Status      string
-	OrgUnitID   *int64
-	Roles       []RoleAssignment
-	Permissions []string
+	ID                 int64
+	Username           string
+	DisplayName        string
+	Status             string
+	OrgUnitID          *int64
+	MustChangePassword bool
+	Roles              []RoleAssignment
+	Permissions        []string
 }
 
 // IsActive 判断账号是否启用。

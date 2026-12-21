@@ -584,9 +584,10 @@
     return out.join('\n\n');
   }
 
-  // ---------- 草稿自动保存：一个用户一份草稿，与日期无关 ----------
+  // ---------- 草稿自动保存：按用户 + 日期隔离 ----------
   var draftStatus = document.getElementById('draft-status');
   var draftTimer = null;
+  var reportForm = document.getElementById('report-form');
 
   function serializeBlocks() {
     var blocks = {};
@@ -599,6 +600,8 @@
   }
 
   function saveDraft() {
+    var date = reportForm ? reportForm.getAttribute('data-date') : '';
+    if (!date) return;
     fetch('/draft', {
       method: 'POST',
       credentials: 'same-origin',
@@ -606,7 +609,7 @@
         'Content-Type': 'application/json',
         'X-Requested-With': 'daypost'
       },
-      body: JSON.stringify({ blocks: serializeBlocks() })
+      body: JSON.stringify({ date: date, blocks: serializeBlocks() })
     }).then(function (res) {
       if (!res.ok) throw new Error('draft save failed');
       if (draftStatus) draftStatus.hidden = false;
@@ -624,7 +627,7 @@
     body.addEventListener('input', scheduleDraft);
   });
 
-  var form = document.getElementById('report-form');
+  var form = reportForm;
   if (form) {
     form.addEventListener('submit', function () {
       editors.forEach(function (editor) {

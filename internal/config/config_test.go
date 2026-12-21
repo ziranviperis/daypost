@@ -94,6 +94,40 @@ func TestValidateRejectsBadValues(t *testing.T) {
 	}
 }
 
+func TestTrustProxyConfiguration(t *testing.T) {
+	t.Setenv("DAYPOST_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
+	t.Setenv("DAYPOST_TRUST_PROXY", "1")
+	t.Setenv("DAYPOST_TRUSTED_PROXIES", "")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("加载配置失败: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("没有可信代理列表时应安全降级而不是拒绝启动: %v", err)
+	}
+
+	t.Setenv("DAYPOST_TRUSTED_PROXIES", "127.0.0.1, 172.16.0.0/12")
+	cfg, err = config.Load()
+	if err != nil {
+		t.Fatalf("加载配置失败: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("合法可信代理配置不应报错: %v", err)
+	}
+	if len(cfg.TrustedProxies) != 2 {
+		t.Fatalf("可信代理列表解析错误: %+v", cfg.TrustedProxies)
+	}
+
+	t.Setenv("DAYPOST_TRUSTED_PROXIES", "not-an-ip")
+	cfg, err = config.Load()
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err == nil {
+		t.Fatal("非法可信代理地址应报错")
+	}
+}
+
 func TestDeadlineAt(t *testing.T) {
 	deadline, err := domain.ParseDeadline("09:30")
 	if err != nil {

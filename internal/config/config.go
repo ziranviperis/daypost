@@ -6,6 +6,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,8 @@ type Config struct {
 	LogLevel       string
 	SecureCookie   bool // 会话 Cookie 是否带 Secure（HTTPS 部署时打开）
 	TrustProxy     bool // 是否信任 X-Forwarded-For 里的客户端 IP
+	// TrustedProxies 是允许注入 X-Forwarded-For 的反向代理地址（IP 或 CIDR）。
+	TrustedProxies []string
 }
 
 // Location 解析业务时区。
@@ -78,18 +81,19 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
-		Listen:        get("DAYPOST_LISTEN", ":8080"),
-		DataDir:       dataDir,
-		DBPath:        dbPath,
-		Debug:         debug,
-		AdminUser:     get("DAYPOST_ADMIN_USER", "admin"),
-		AdminName:     get("DAYPOST_ADMIN_NAME", ""),
-		AdminPassword: get("DAYPOST_ADMIN_PASSWORD", ""),
-		Timezone:      get("DAYPOST_TIMEZONE", "Asia/Shanghai"),
-		DeadlineSpec:  get("DAYPOST_SUBMIT_DEADLINE", "24:00"),
-		LogLevel:      get("DAYPOST_LOG_LEVEL", "info"),
-		SecureCookie:  secureCookie,
-		TrustProxy:    trustProxy,
+		Listen:         get("DAYPOST_LISTEN", ":8080"),
+		DataDir:        dataDir,
+		DBPath:         dbPath,
+		Debug:          debug,
+		AdminUser:      get("DAYPOST_ADMIN_USER", "admin"),
+		AdminName:      get("DAYPOST_ADMIN_NAME", ""),
+		AdminPassword:  get("DAYPOST_ADMIN_PASSWORD", ""),
+		Timezone:       get("DAYPOST_TIMEZONE", "Asia/Shanghai"),
+		DeadlineSpec:   get("DAYPOST_SUBMIT_DEADLINE", "24:00"),
+		LogLevel:       get("DAYPOST_LOG_LEVEL", "info"),
+		SecureCookie:   secureCookie,
+		TrustProxy:     trustProxy,
+		TrustedProxies: splitList(get("DAYPOST_TRUSTED_PROXIES", "")),
 	}
 
 	if cfg.AdminName == "" {
@@ -133,7 +137,32 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("DAYPOST_LOG_LEVEL 只能是 debug/info/warn/error")
 	}
+	// 开启 TrustProxy 但没有可信代理列表时不拒绝启动：运行时将忽略
+	// X-Forwarded-For 并回退到直连地址（安全默认），由主程序记录告警。
+	for _, entry := range c.TrustedProxies {
+		if !validProxyEntry(entry) {
+			return fmt.Errorf("DAYPOST_TRUSTED_PROXIES 中的 %q 不是合法的 IP 或 CIDR", entry)
+		}
+	}
 	return nil
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func validProxyEntry(entry string) bool {
+	if net.ParseIP(entry) != nil {
+		return true
+	}
+	_, _, err := net.ParseCIDR(entry)
+	return err == nil
 }
 
 func envOr(key, def string) string {

@@ -23,19 +23,23 @@ func New(db *sql.DB) *Store { return &Store{db: db} }
 func (s *Store) DB() *sql.DB { return s.db }
 
 // userColumns 与 userScanTargets 必须保持列顺序一致。
-const userColumns = `id, username, display_name, status, org_unit_id`
+const userColumns = `id, username, display_name, status, org_unit_id, must_change_password`
 
 // userScanTargets 返回用户投影的扫描目标，以及把 NULL 列回填到结构体的收尾函数。
 func userScanTargets(u *domain.User) ([]any, func()) {
-	var orgUnitID sql.NullInt64
+	var (
+		orgUnitID  sql.NullInt64
+		mustChange int
+	)
 	targets := []any{
-		&u.ID, &u.Username, &u.DisplayName, &u.Status, &orgUnitID,
+		&u.ID, &u.Username, &u.DisplayName, &u.Status, &orgUnitID, &mustChange,
 	}
 	finish := func() {
 		if orgUnitID.Valid {
 			v := orgUnitID.Int64
 			u.OrgUnitID = &v
 		}
+		u.MustChangePassword = mustChange == 1
 	}
 	return targets, finish
 }
@@ -111,6 +115,8 @@ type CreateUserParams struct {
 	RoleGroupID *int64
 	// RoleGroupIDs 非空时把基础角色同时授予这些组（教师多组）；优先于 RoleGroupID。
 	RoleGroupIDs []int64
+	// MustChangePassword 为 true 时，用户首次登录后必须先修改密码。
+	MustChangePassword bool
 }
 
 // CreateUser 插入用户并授予角色（全局范围），返回主键。
@@ -125,9 +131,11 @@ func (s *Store) CreateUser(ctx context.Context, p CreateUserParams) (int64, erro
 
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO users
-			(username, display_name, password_hash, password_algo, status, org_unit_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
-		p.Username, p.DisplayName, p.PasswordHash, p.PasswordAlgo, p.OrgUnitID, now, now)
+			(username, display_name, password_hash, password_algo, status, org_unit_id,
+			 must_change_password, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+		p.Username, p.DisplayName, p.PasswordHash, p.PasswordAlgo, p.OrgUnitID,
+		boolToInt(p.MustChangePassword), now, now)
 	if err != nil {
 		return 0, fmt.Errorf("创建用户失败: %w", err)
 	}
@@ -293,16 +301,23 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return users, nil
 }
 
-// UpdatePassword 更新口令哈希。
-func (s *Store) UpdatePassword(ctx context.Context, userID int64, hash, algo string) error {
+// UpdatePassword 更新口令哈希，并设置是否需要强制修改密码。
+func (s *Store) UpdatePassword(ctx context.Context, userID int64, hash, algo string, mustChange bool) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE users SET password_hash = ?, password_algo = ?, updated_at = ? WHERE id = ?`,
-		hash, algo, now, userID)
+		`UPDATE users SET password_hash = ?, password_algo = ?, must_change_password = ?, updated_at = ? WHERE id = ?`,
+		hash, algo, boolToInt(mustChange), now, userID)
 	if err != nil {
 		return fmt.Errorf("更新口令失败: %w", err)
 	}
 	return nil
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // UpdateUserProfile 更新显示名与所属组（orgUnitID 为空表示未分组/无）。

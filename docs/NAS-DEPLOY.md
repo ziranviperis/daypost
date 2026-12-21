@@ -136,16 +136,18 @@ DAYPOST_SUBMIT_DEADLINE=24:00
 DAYPOST_DEBUG=
 
 # 纯内网 HTTP：下面两项保持为空
-# 如果前面加了 HTTPS 反向代理：都设为 1
+# 如果前面加了 HTTPS 反向代理：SECURE_COOKIE 和 TRUST_PROXY 设为 1，
+# 并把实际反向代理地址填入 DAYPOST_TRUSTED_PROXIES（IP/CIDR，逗号分隔）
 DAYPOST_SECURE_COOKIE=
 DAYPOST_TRUST_PROXY=
+DAYPOST_TRUSTED_PROXIES=
 ```
 
 说明：
 
 - `DAYPOST_BIND_IP`、`DAYPOST_PORT`、`DAYPOST_DATA_PATH` 只影响 Docker Compose 的端口映射和数据卷挂载；本 NAS 用 macvlan 后端口映射会在 `docker-compose.override.yml` 里清空，`DAYPOST_BIND_IP`/`DAYPOST_PORT` 仅作为未用 macvlan 时的备用配置保留。
 - 容器内 `DAYPOST_LISTEN`、`DAYPOST_DATA_DIR`、`DAYPOST_DB_PATH` 已由 `docker-compose.yml` 固定为 `:8080`、`/app/data`、`/app/data/daypost.db`，无需修改。
-- `DAYPOST_ADMIN_PASSWORD` 只在数据库里一个用户都没有时使用，首次成功启动后即使保留也不会重置密码；但建议马上把值清空并保存 `.env`。
+- `DAYPOST_ADMIN_PASSWORD` 只在数据库里一个用户都没有时使用，首次成功启动后即使保留也不会重置密码；密码必须为 8–128 个字符，初始管理员首次登录后会被要求修改密码。建议首次成功后马上把值清空并保存 `.env`。
 - 不要使用 `DAYPOST_DEBUG=1`，它会切到内存数据库并创建演示账号。
 
 ### 1.4 配置 macvlan 桥接（本 NAS 实际环境）
@@ -467,7 +469,7 @@ curl -fsS http://172.16.181.190:8080/healthz
 | 容器启动报 `permission denied` 访问 `/app/data/daypost.db` | 数据目录属主必须是 `65532:65532`：`sudo chown -R 65532:65532 /vol3/apps/daypost-data` |
 | 健康检查一直 unhealthy | `docker compose logs --tail=200`；检查数据目录权限、磁盘空间 `df -h /vol3` |
 | 忘了超级管理员密码 | `docker compose exec daypost /app/daypost user list` 确认账号；`docker compose exec daypost /app/daypost user passwd --username admin` 重置（会生成随机新密码并打印一次） |
-| 登录后马上掉登录 / Cookie 不生效 | 纯 HTTP 时 `DAYPOST_SECURE_COOKIE` 必须为空；只有 HTTPS 反代后才设 `1`；反代后把 `DAYPOST_TRUST_PROXY=1` |
+| 登录后马上掉登录 / Cookie 不生效 | 纯 HTTP 时 `DAYPOST_SECURE_COOKIE` 必须为空；只有 HTTPS 反代后才设 `1`；反代后设置 `DAYPOST_TRUST_PROXY=1`，并配置 `DAYPOST_TRUSTED_PROXIES`；未配置可信代理列表时会忽略 XFF 并在日志中告警 |
 | 页面显示的“今天”日期不对 | 确认 `.env` 的 `DAYPOST_TIMEZONE=Asia/Shanghai`，检查容器内 `TZ`（compose 已从该变量注入） |
 | 更新后数据不见了 | 执行 `docker compose config`，确认数据卷 source 为 `/vol3/apps/daypost-data`，而不是 `./data`；恢复最近一次备份 |
 | `docker compose up` 报 `.env` 不存在 | `cp .env.example .env` 后按 1.3 修改 |
@@ -480,10 +482,10 @@ curl -fsS http://172.16.181.190:8080/healthz
 - `.env` 权限 `600`，只让部署账号和 root 可读；不要提交到 git。
 - 首次启动后清空 `DAYPOST_ADMIN_PASSWORD`。
 - 生产环境 `DAYPOST_DEBUG` 必须为空。
-- 8080 只在内网放行，不要直接暴露到公网；如需外网访问，使用 NAS 上的反向代理 + HTTPS，并设置 `DAYPOST_SECURE_COOKIE=1`、`DAYPOST_TRUST_PROXY=1`。
+- 8080 只在内网放行，不要直接暴露到公网；如需外网访问，使用 NAS 上的反向代理 + HTTPS，并设置 `DAYPOST_SECURE_COOKIE=1`、`DAYPOST_TRUST_PROXY=1` 与 `DAYPOST_TRUSTED_PROXIES`。
 - 部署令牌/账号尽量只给 `/vol3/apps/daypost`（以及需要时的备份目录）；注意能操作 Docker 的账号在宿主机上权限很大，不要给无关的令牌。
 - 备份文件包含报告正文和用户数据，注意备份目录权限和保留期限。
-- 浏览器会记住同一浏览器里登录过的多个账号用于免密切换（HttpOnly Cookie，默认 7 天）；在公共电脑上使用完请点击「退出登录」，或清除浏览器 Cookie。
+- 浏览器会记住同一浏览器里登录过的多个账号用于免密切换（HttpOnly Cookie，默认 7 天）；点击「退出登录」会吊销并清除本浏览器记住的全部账号会话。在公共电脑上使用完请退出登录，或清除浏览器 Cookie。
 
 ---
 
@@ -506,6 +508,7 @@ curl -fsS http://172.16.181.190:8080/healthz
 | `DAYPOST_DEBUG` | 调试模式（内存库 + 演示账号） | 生产必须为空 |
 | `DAYPOST_SECURE_COOKIE` | 会话 Cookie 加 Secure | 仅 HTTPS 反代后设 `1` |
 | `DAYPOST_TRUST_PROXY` | 信任反向代理的 X-Forwarded-For | 仅反代后设 `1` |
+| `DAYPOST_TRUSTED_PROXIES` | 允许提供 X-Forwarded-For 的代理 IP/CIDR，逗号分隔 | 仅反代后设置实际代理地址；启用 TRUST_PROXY 时建议设置，留空则忽略 XFF |
 | `DAYPOST_LISTEN` | 容器内监听地址（compose 固定） | `:8080` |
 | `DAYPOST_DATA_DIR` | 容器内数据目录（compose 固定） | `/app/data` |
 | `DAYPOST_DB_PATH` | 容器内数据库路径（compose 固定） | `/app/data/daypost.db` |

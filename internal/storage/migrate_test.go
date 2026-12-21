@@ -36,8 +36,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatalf("读取迁移记录失败: %v", err)
 	}
-	if versions != 2 {
-		t.Errorf("迁移记录数 = %d，期望 2", versions)
+	if versions != 3 {
+		t.Errorf("迁移记录数 = %d，期望 3", versions)
 	}
 
 	var fields int

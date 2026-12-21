@@ -12,13 +12,18 @@ import (
 type settingsPageData struct {
 	baseData
 	Error string
+	Force bool
 }
 
 func (d Deps) handleSettingsPage(w http.ResponseWriter, r *http.Request, user *domain.User) {
-	d.renderPage(w, http.StatusOK, "settings", settingsPageData{baseData: d.base(r, user, "设置", "")})
+	d.renderPage(w, http.StatusOK, "settings", settingsPageData{
+		baseData: d.base(r, user, "设置", ""),
+		Force:    user.MustChangePassword || r.URL.Query().Get("force") == "1",
+	})
 }
 
 func (d Deps) handleChangePassword(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	current := r.PostFormValue("current")
 	newPassword := r.PostFormValue("new")
 	confirm := r.PostFormValue("confirm")
@@ -27,6 +32,7 @@ func (d Deps) handleChangePassword(w http.ResponseWriter, r *http.Request, user 
 		d.renderPage(w, http.StatusBadRequest, "settings", settingsPageData{
 			baseData: d.base(r, user, "设置", ""),
 			Error:    msg,
+			Force:    user.MustChangePassword,
 		})
 	}
 
@@ -45,8 +51,8 @@ func (d Deps) handleChangePassword(w http.ResponseWriter, r *http.Request, user 
 		fail("新密码不能为空")
 		return
 	}
-	if len([]rune(newPassword)) < 6 {
-		fail("新密码至少需要 6 位")
+	if err := auth.ValidatePassword(newPassword); err != nil {
+		fail(err.Error())
 		return
 	}
 	if newPassword != confirm {
@@ -60,7 +66,7 @@ func (d Deps) handleChangePassword(w http.ResponseWriter, r *http.Request, user 
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return
 	}
-	if err := d.Store.UpdatePassword(r.Context(), user.ID, hash, auth.Algorithm); err != nil {
+	if err := d.Store.UpdatePassword(r.Context(), user.ID, hash, auth.Algorithm, false); err != nil {
 		d.Logger.Error("更新口令失败", "error", err)
 		d.renderErrorPage(w, http.StatusInternalServerError, "服务器内部错误")
 		return

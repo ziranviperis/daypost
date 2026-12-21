@@ -29,7 +29,7 @@ sqlite3 "$DB" "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LI
 echo
 
 echo "---- 用户 ----"
-query "SELECT id, username, display_name, status, org_unit_id, created_at
+query "SELECT id, username, display_name, status, org_unit_id, must_change_password, created_at
        FROM users
        ORDER BY id;"
 echo

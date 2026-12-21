@@ -94,6 +94,9 @@ func run() error {
 
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
+	if cfg.TrustProxy && len(cfg.TrustedProxies) == 0 {
+		logger.Warn("DAYPOST_TRUST_PROXY 已开启但未配置 DAYPOST_TRUSTED_PROXIES，将忽略 X-Forwarded-For 并使用直连地址")
+	}
 
 	location, err := cfg.Location()
 	if err != nil {
@@ -139,6 +142,11 @@ func run() error {
 		BackfillDays: cfg.BackfillDays,
 		Logger:       logger,
 	}
+	// 先把 v0.1 的旧草稿迁移并登记附件，再启动后台清理，避免旧草稿里的
+	// 图片在第一次孤儿清理时被误删。
+	if err := reports.MigrateLegacyDrafts(runCtx); err != nil {
+		logger.Warn("迁移旧版草稿失败，继续启动", "error", err)
+	}
 
 	bundle, err := webui.New()
 	if err != nil {
@@ -148,19 +156,20 @@ func run() error {
 	sessions := auth.NewManager(st, clock.System{}, cfg.SessionTTL)
 
 	router := httpapi.NewRouter(httpapi.Deps{
-		Store:        st,
-		Sessions:     sessions,
-		Passwords:    hasher,
-		Reports:      reports,
-		Attachments:  attachments,
-		Web:          bundle,
-		Clock:        clock.System{},
-		Logger:       logger,
-		Version:      version,
-		Debug:        cfg.Debug,
-		SecureCookie: cfg.SecureCookie,
-		TrustProxy:   cfg.TrustProxy,
-		AdminUser:    cfg.AdminUser,
+		Store:          st,
+		Sessions:       sessions,
+		Passwords:      hasher,
+		Reports:        reports,
+		Attachments:    attachments,
+		Web:            bundle,
+		Clock:          clock.System{},
+		Logger:         logger,
+		Version:        version,
+		Debug:          cfg.Debug,
+		SecureCookie:   cfg.SecureCookie,
+		TrustProxy:     cfg.TrustProxy,
+		TrustedProxies: cfg.TrustedProxies,
+		AdminUser:      cfg.AdminUser,
 	})
 
 	server := &http.Server{
@@ -233,20 +242,21 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 		orgUnit = &orgUnitID
 	}
 
-	create := func(username, password, displayName, role string, extraRoles []string, org *int64, roleGroup *int64) error {
+	create := func(username, password, displayName, role string, extraRoles []string, org *int64, roleGroup *int64, mustChange bool) error {
 		hash, err := hasher.Hash(password)
 		if err != nil {
 			return err
 		}
 		id, err := st.CreateUser(ctx, store.CreateUserParams{
-			Username:     username,
-			DisplayName:  displayName,
-			PasswordHash: hash,
-			PasswordAlgo: auth.Algorithm,
-			RoleCode:     role,
-			ExtraRoles:   extraRoles,
-			OrgUnitID:    org,
-			RoleGroupID:  roleGroup,
+			Username:           username,
+			DisplayName:        displayName,
+			PasswordHash:       hash,
+			PasswordAlgo:       auth.Algorithm,
+			RoleCode:           role,
+			ExtraRoles:         extraRoles,
+			OrgUnitID:          org,
+			RoleGroupID:        roleGroup,
+			MustChangePassword: mustChange,
 		})
 		if err != nil {
 			return err
@@ -282,7 +292,7 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 			{"admin", "admin", "管理员", domain.RoleAdmin, nil, orgUnit, nil},
 		}
 		for _, demo := range demos {
-			if err := create(demo.username, demo.password, demo.displayName, demo.role, demo.extraRoles, demo.org, demo.roleGroup); err != nil {
+			if err := create(demo.username, demo.password, demo.displayName, demo.role, demo.extraRoles, demo.org, demo.roleGroup, false); err != nil {
 				return err
 			}
 		}
@@ -295,7 +305,10 @@ func seedUsers(ctx context.Context, st *store.Store, hasher *auth.Hasher, cfg *c
 	if strings.TrimSpace(cfg.AdminPassword) == "" {
 		return fmt.Errorf("首次启动需要设置 DAYPOST_ADMIN_PASSWORD 以创建初始管理员账号")
 	}
-	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin, nil, orgUnit, nil)
+	if err := auth.ValidatePassword(cfg.AdminPassword); err != nil {
+		return fmt.Errorf("DAYPOST_ADMIN_PASSWORD 不符合密码策略: %w", err)
+	}
+	return create(cfg.AdminUser, cfg.AdminPassword, cfg.AdminName, domain.RoleAdmin, nil, orgUnit, nil, true)
 }
 
 // janitor 定期清理过期会话与孤儿附件。
